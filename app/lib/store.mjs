@@ -1,0 +1,233 @@
+import { config } from '../config.mjs';
+import { airtableReady, createRecord, field, getRecord, linked, listRecords, updateRecord } from './airtable.mjs';
+import { decryptSecret, encryptSecret } from './crypto.mjs';
+
+const table = (name) => config.airtable.tables[name];
+const now = () => new Date().toISOString();
+
+function stringFormula(fieldName, value) {
+  return `{${fieldName}}=${JSON.stringify(String(value))}`;
+}
+
+async function findOne(name, fieldName, value) {
+  const records = await listRecords(table(name), { filter: stringFormula(fieldName, value), maxRecords: 1 });
+  return records[0] || null;
+}
+
+export function isConfigured() {
+  return airtableReady();
+}
+
+export async function getUserBySlack(slackId) {
+  return findOne('users', 'Slack ID', slackId);
+}
+
+export async function getUser(userId) {
+  return getRecord(table('users'), userId);
+}
+
+export async function upsertUserFromSlack({ slackId, name = '', email = '', hackClubId = '', eligibility = 'Pending', hackatimeToken = undefined, hackatimeUserId = '', lapseToken = undefined }) {
+  const existing = await getUserBySlack(slackId);
+  const fields = {
+    'Slack ID': slackId,
+    ...(name && { Name: name }),
+    ...(email && { Email: email }),
+    ...(hackClubId && { 'Hack Club ID': hackClubId }),
+    ...(eligibility && { Eligibility: eligibility }),
+    ...(hackatimeUserId && { 'Hackatime User ID': hackatimeUserId }),
+    ...(hackatimeToken !== undefined && { 'Hackatime Token': encryptSecret(config.appSecret, hackatimeToken) }),
+    ...(lapseToken !== undefined && { 'Lapse Token': encryptSecret(config.appSecret, lapseToken) }),
+    ...(existing ? {} : { 'Joined At': now() }),
+  };
+  return existing ? updateRecord(table('users'), existing.id, fields) : createRecord(table('users'), fields);
+}
+
+export async function createProject({ user, name, repoUrl, hackatimeProjects }) {
+  return createRecord(table('projects'), {
+    'Project Name': name,
+    Participant: linked(user.id),
+    'Repo URL': repoUrl || '',
+    'Hackatime Projects': hackatimeProjects || '',
+    'PCB Status': 'Not started',
+    'Chassis Status': 'Not started',
+    'Software Status': 'Not started',
+    Status: 'Active',
+    'Tracked Seconds': 0,
+    'Eligible Seconds': 0,
+    'Approved Seconds': 0,
+    'Created At': now(),
+  });
+}
+
+export async function projectsForUser(userId) {
+  const records = await listRecords(table('projects'), { maxRecords: 100 });
+  return records.filter((project) => (field(project, 'Participant', []) || []).includes(userId));
+}
+
+export async function getProject(projectId) {
+  return getRecord(table('projects'), projectId);
+}
+
+export async function startSession({ user, project, focus }) {
+  return createRecord(table('sessions'), {
+    Project: linked(project.id),
+    Participant: linked(user.id),
+    Focus: focus,
+    'Started At': now(),
+    'Tracking Guidance': focus === 'software' ? 'Track editor work in Hackatime. Link Lapse for non-editor work.' : 'Start a public or unlisted Lapse recording, link it to this Hackatime project, then sync it in Lapse.',
+  });
+}
+
+export async function finishSession({ sessionId, progress, evidenceUrl }) {
+  return updateRecord(table('sessions'), sessionId, {
+    'Finished At': now(),
+    Progress: progress,
+    'Evidence URL': evidenceUrl || '',
+  });
+}
+
+export async function openSessionsForUser(userId) {
+  const records = await listRecords(table('sessions'), { maxRecords: 100 });
+  return records.filter((session) => (field(session, 'Participant', []) || []).includes(userId) && !field(session, 'Finished At'));
+}
+
+export async function recordEvent({ type, slackId = '', projectId = '', metadata = {} }) {
+  return createRecord(table('events'), {
+    Type: type,
+    'Slack ID': slackId,
+    Project: linked(projectId),
+    'Occurred At': now(),
+    Metadata: JSON.stringify(metadata),
+  });
+}
+
+export async function syncProjectTime(project, user) {
+  const token = decryptSecret(config.appSecret, field(user, 'Hackatime Token'));
+  const projectNames = String(field(project, 'Hackatime Projects')).split(',').map((value) => value.trim()).filter(Boolean);
+  if (!token || projectNames.length === 0) return { synced: false, reason: token ? 'No Hackatime project names saved.' : 'Hackatime is not connected.' };
+
+  const params = new URLSearchParams({
+    features: 'projects',
+    filter_by_project: projectNames.join(','),
+    start_date: config.programStart,
+    end_date: config.programEnd,
+  });
+  const response = await fetch(`https://hackatime.hackclub.com/api/v1/users/my/stats?${params}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error(`Hackatime ${response.status}: ${(await response.text()).slice(0, 300)}`);
+  const stats = await response.json();
+  const trust = stats.trust_factor?.trust_level || 'unknown';
+  const trackedSeconds = Number(stats.data?.total_seconds || 0);
+  const eligibleSeconds = trust === 'red' ? 0 : trackedSeconds;
+  await updateRecord(table('projects'), project.id, {
+    'Tracked Seconds': trackedSeconds,
+    'Eligible Seconds': eligibleSeconds,
+    'Last Synced At': now(),
+    'Hackatime Trust': trust,
+  });
+  await updateRecord(table('users'), user.id, { 'Hackatime Trust': trust, 'Hackatime User ID': String(stats.data?.user_id || '') });
+  if (trust === 'red') {
+    await Promise.all([
+      updateRecord(table('users'), user.id, { 'Program Status': 'Banned — red Hackatime' }),
+      updateRecord(table('projects'), project.id, { Status: 'Blocked — red Hackatime' }),
+    ]);
+  }
+  return { synced: true, trackedSeconds, eligibleSeconds, trust };
+}
+
+export async function syncLapseEvidence(project, user) {
+  const token = decryptSecret(config.appSecret, field(user, 'Lapse Token'));
+  const projectNames = String(field(project, 'Hackatime Projects')).split(',').map((name) => name.trim()).filter(Boolean);
+  if (!token || projectNames.length === 0) return { synced: false, reason: token ? 'No Hackatime project names saved.' : 'Lapse is not connected.' };
+  const results = await Promise.all(projectNames.map(async (projectKey) => {
+    const url = new URL(`${config.lapse.apiUrl}/hackatime/myTimelapsesForProject`);
+    url.searchParams.set('projectKey', projectKey);
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!response.ok) throw new Error(`Lapse ${response.status}: ${(await response.text()).slice(0, 300)}`);
+    const body = await response.json();
+    if (!body.ok) throw new Error(`Lapse: ${body.message || body.error || 'request failed'}`);
+    return body.data.timelapses || [];
+  }));
+  const timelapses = results.flat();
+  const urls = [...new Set(timelapses.map((timelapse) => timelapse.playbackUrl).filter(Boolean))];
+  await updateRecord(table('projects'), project.id, {
+    'Lapse Timelapses': timelapses.length,
+    'Lapse Evidence URLs': urls.join('\n'),
+    'Last Lapse Synced At': now(),
+  });
+  return { synced: true, count: timelapses.length, urls };
+}
+
+export async function listAdminOverview() {
+  const [users, projects, sessions, submissions, fulfillments] = await Promise.all([
+    listRecords(table('users'), { maxRecords: 100 }),
+    listRecords(table('projects'), { maxRecords: 100 }),
+    listRecords(table('sessions'), { maxRecords: 100 }),
+    listRecords(table('submissions'), { maxRecords: 100 }),
+    listRecords(table('fulfillments'), { maxRecords: 100 }),
+  ]);
+  return { users, projects, sessions, submissions, fulfillments };
+}
+
+export async function reviewProject(projectId, { approvedSeconds, feedback, status, reviewerJustification }) {
+  const project = await getProject(projectId);
+  const eligibleSeconds = Number(field(project, 'Eligible Seconds', 0));
+  const approved = Math.max(0, Math.min(Number(approvedSeconds), eligibleSeconds));
+  return updateRecord(table('projects'), projectId, {
+    Status: status,
+    'Approved Seconds': approved,
+    'Reviewer Feedback': feedback,
+    'Reviewer Justification': reviewerJustification,
+    'Reviewed At': now(),
+  });
+}
+
+export async function createFulfillment(projectId) {
+  return createRecord(table('fulfillments'), {
+    Project: linked(projectId), Kit: 'Not requested', 'PCB Grant': 'Not requested', 'Chassis Print': 'Not requested', 'Shipping State': 'Not started',
+  });
+}
+
+export async function ensureFulfillment(projectId) {
+  const records = await listRecords(table('fulfillments'), { maxRecords: 100 });
+  const existing = records.find((record) => (field(record, 'Project', []) || []).includes(projectId));
+  return existing || createFulfillment(projectId);
+}
+
+export async function fulfillmentForProject(projectId) {
+  const records = await listRecords(table('fulfillments'), { maxRecords: 100 });
+  return records.find((record) => (field(record, 'Project', []) || []).includes(projectId)) || null;
+}
+
+export async function updateFulfillment(fulfillmentId, { kit, pcbGrant, chassisPrint, shippingState, trackingNumber, notes }) {
+  return updateRecord(table('fulfillments'), fulfillmentId, {
+    Kit: kit, 'PCB Grant': pcbGrant, 'Chassis Print': chassisPrint, 'Shipping State': shippingState, 'Tracking Number': trackingNumber, Notes: notes,
+  });
+}
+
+export async function reminderCandidates() {
+  const [users, projects, sessions, events] = await Promise.all([
+    listRecords(table('users'), { maxRecords: 100 }),
+    listRecords(table('projects'), { maxRecords: 100 }),
+    listRecords(table('sessions'), { maxRecords: 100 }),
+    listRecords(table('events'), { maxRecords: 100 }),
+  ]);
+  const cutoff = Date.now() - config.reminders.inactiveDays * 24 * 60 * 60 * 1000;
+  const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000;
+  return users.flatMap((user) => {
+    const slackId = field(user, 'Slack ID');
+    const userProjects = projects.filter((project) => (field(project, 'Participant', []) || []).includes(user.id) && field(project, 'Status') === 'Active');
+    if (!slackId || slackId.startsWith('admin:') || userProjects.length === 0) return [];
+    const activity = [
+      ...userProjects.map((project) => field(project, 'Created At')),
+      ...sessions.filter((session) => (field(session, 'Participant', []) || []).includes(user.id)).map((session) => field(session, 'Finished At') || field(session, 'Started At')),
+      ...events.filter((event) => field(event, 'Slack ID') === slackId).map((event) => field(event, 'Occurred At')),
+    ].map((date) => Date.parse(date)).filter(Number.isFinite);
+    const latest = Math.max(...activity, 0);
+    const lastReminder = Date.parse(field(user, 'Last Reminder At')) || 0;
+    return latest < cutoff && lastReminder < oneDayAgo ? [{ user, projects: userProjects }] : [];
+  });
+}
+
+export async function markReminder(userId) {
+  return updateRecord(table('users'), userId, { 'Last Reminder At': now() });
+}

@@ -1,34 +1,55 @@
 # Waypoint
 
-Website still a Work in progress! Come back in a week or so!
+Waypoint is a Hack Club You Ship, We Ship (YSWS) program where participants design a ROS 2 robot.
 
-## Overview
+## You ship
 
-Waypoint is a You Ship, We Ship (YSWS) program where you design your own ROS2 robot.
+- A custom PCB design.
+- A chassis design in a modifiable format.
+- A ROS 2 software package.
 
-### You ship:
+## We ship
 
-- A PCB design for your robot
-- A chassis design in .STEP format
-- A starter ROS2 package for the robot
+- A Waypoint hardware kit.
+- A PCB manufacturing grant and printed chassis after human review and fulfillment approval.
 
-### We send you:
+## Application architecture
 
-- A custom Hack Club Waypoint kit!
-- A $15 card grant to get your PCB ordered from JLCPCB, and a 3D printed case from [printing legion](https://printlegion.hackclub.com/)!
+The production image serves the Astro marketing site and guides plus a small Node service from the same origin. The service uses the program's existing Airtable base for participant, project, session, evidence, fulfillment, and operational state. It provides:
 
-## Development
+- Verified Slack `/waypoint`, App Home, buttons, and modals.
+- Hack Club Auth and Hackatime OAuth callbacks.
+- Official filtered Hackatime time sync (never summed client-side) and red-trust blocking.
+- Read-only Lapse OAuth and automatic retrieval of published/unlisted evidence for the linked Hackatime projects.
+- A Hack Club Auth-protected `/admin` review dashboard that keeps tracked, eligible, and approved hours separate.
+- Fillout as the official final submission path into the existing YSWS Airtable component; the app never submits directly to Unified YSWS.
 
-The website lives in [`website/`](website).
+## Local development
 
-Run it locally with:
+The guides live in [`website/`](website).
 
 ```bash
-cd website
-npm install
-npm run dev
+npm --prefix website ci
+npm --prefix website run build
+npm --prefix website test
+node --test app/tests/*.test.mjs
 ```
 
-## Anything else?
+To run the app locally, copy `.env.example` to a private environment file (never commit it), export its values in your shell, build the website, then run:
 
-If you're working on Waypoint, start in the guide and website first.
+```bash
+node app/server.mjs
+```
+
+See [Airtable setup](docs/AIRTABLE.md), [Slack setup](docs/SLACK.md), and [Orchard deployment](docs/DEPLOYMENT.md) for the production workflow.
+
+## Launch checklist
+
+- [ ] Add the six Waypoint operational tables to the existing program Airtable base and run `node scripts/check-airtable-schema.mjs`.
+- [ ] Configure the official Fillout submission form to write to the existing standard YSWS Project Submissions component.
+- [ ] Clone/connect the official NPS Fillout template, set `NPS_FORM_URL`, and arrange the approved Loops/Metabase event mapping described in [analytics setup](docs/ANALYTICS.md).
+- [ ] Register HQ-official Hack Club Auth and Hackatime OAuth applications with the final callback URLs.
+- [ ] Add production secrets in Orchard and confirm `https://waypoint.hackclub.com/healthz`.
+- [ ] Configure `/waypoint`, App Home, interactivity, and event URLs in Slack with a test workspace/user.
+- [ ] Run one test participant through auth, project creation, each session focus, Hackatime sync, Lapse evidence, Fillout submission, review, Airtable Unified automation, and manual fulfillment tracking.
+- [ ] Verify the landing page's required Hack Club, privacy, fulfillment bounty, and security links after deployment.

@@ -11,6 +11,9 @@ export const LINKS = {
   repo: 'https://github.com/hackclub/waypoint',
   guides: '/guides/first-steps',
   hackClub: 'https://hackclub.com',
+  terms: 'https://hackclub.com/privacy-and-terms',
+  fulfillmentBounty: 'https://forms.hackclub.com/bounty',
+  security: 'https://security.hackclub.com',
 } as const;
 
 export const IMAGES = {

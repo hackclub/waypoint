@@ -1,0 +1,18 @@
+# Airtable operational schema
+
+Waypoint deliberately uses the existing program Airtable base rather than introducing a second database. The standard linked YSWS submission table remains the authority for final submissions and the **Automation - Submit to Unified YSWS** action. This service adds six operational tables in that same base; it never calls the Unified DB directly.
+
+Create the following tables exactly (or provide their names via the `AIRTABLE_*_TABLE` variables). `Participant` and `Project` should be linked-record fields pointing to the tables named below. All URLs can be URL fields; all timestamps can be date/time fields; numeric seconds are number fields.
+
+| Table | Fields |
+| --- | --- |
+| `Waypoint Users` | Slack ID, Hack Club ID, Email, Name, Eligibility, Program Status, Hackatime Token, Hackatime User ID, Hackatime Trust, Lapse Token, Joined At, Last Reminder At |
+| `Waypoint Projects` | Project Name, Participant, Repo URL, Hackatime Projects, PCB Status, Chassis Status, Software Status, Status, Tracked Seconds, Eligible Seconds, Approved Seconds, Last Synced At, Hackatime Trust, Lapse Timelapses, Lapse Evidence URLs, Last Lapse Synced At, Reviewer Feedback, Reviewer Justification, Reviewed At, Created At |
+| `Waypoint Sessions` | Project, Participant, Focus, Started At, Finished At, Progress, Evidence URL, Tracking Guidance |
+| `Waypoint Submissions` | Optional internal mirror for Fillout notification data. It is not the standard YSWS submission table. |
+| `Waypoint Fulfillments` | Project, Kit, PCB Grant, Chassis Print, Shipping State, Tracking Number, Notes |
+| `Waypoint Events` | Type, Slack ID, Project, Occurred At, Metadata |
+
+After creating the tables, run `node scripts/check-airtable-schema.mjs` with the environment loaded. It uses Airtable's schema read endpoint and makes no changes. The service AES-GCM encrypts Hackatime and Lapse OAuth tokens before writing them to Airtable, using `WAYPOINT_APP_SECRET`; do not rotate that secret without a token re-connection plan. An Airtable base is the persistent store here, so this schema check is the deployment migration gate rather than a SQL migration.
+
+Keep the official YSWS Project Submissions component and its linked Unified DB configuration untouched. Configure Fillout to write the final submission to that standard component. Reviewers verify the project there and use its existing automation to submit it to Unified YSWS.
