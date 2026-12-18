@@ -7,7 +7,7 @@ import { URL, URLSearchParams } from 'node:url';
 import { config, integrationStatus } from './config.mjs';
 import { readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { adminPage } from './lib/html.mjs';
-import { onboardingBlocks, projectModal, sessionModal, slack, value } from './lib/slack.mjs';
+import { isWaypointChannel, onboardingBlocks, projectModal, sessionModal, slack, value } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
 
@@ -81,10 +81,35 @@ function blocksFor(user, projects) {
 }
 
 async function command(payload) {
-  const { user, projects } = await participant(payload.user_id);
-  if (field(user, 'Program Status').startsWith('Banned')) return { response_type: 'ephemeral', text: 'Your Waypoint access is paused because Hackatime marked this account red. Please contact the program team.' };
+  if (!isWaypointChannel(payload.channel_name)) {
+    return {
+      response_type: 'ephemeral',
+      text: 'ROSie only works in channels with “waypoint” in the channel name.',
+    };
+  }
   if (!store.isConfigured()) return { response_type: 'ephemeral', text: 'Waypoint is still being configured. An administrator needs to connect Airtable before participant data can be saved.' };
-  return { response_type: 'ephemeral', blocks: blocksFor(user, projects) };
+  try {
+    // Slack expects the command response within three seconds. A slow Airtable
+    // request must never turn a perfectly valid command into Slack's generic
+    // `invalid_command_response` error, so fall back to the universal controls.
+    const state = await Promise.race([
+      participant(payload.user_id),
+      new Promise((resolve) => setTimeout(() => resolve(null), 1_500)),
+    ]);
+    if (!state) return { response_type: 'ephemeral', text: 'Waypoint mission control', blocks: blocksFor(null, []) };
+    const { user, projects } = state;
+    if (field(user, 'Program Status').startsWith('Banned')) return { response_type: 'ephemeral', text: 'Your Waypoint access is paused because Hackatime marked this account red. Please contact the program team.' };
+    // Slash-command responses with Block Kit should retain a plain-text fallback.
+    // It also prevents Slack from treating an otherwise valid block response as
+    // malformed on clients that cannot render the blocks.
+    return { response_type: 'ephemeral', text: 'Waypoint mission control', blocks: blocksFor(user, projects) };
+  } catch (error) {
+    console.error('Unable to open Waypoint command', error);
+    return {
+      response_type: 'ephemeral',
+      text: 'Waypoint is still being set up. The program team needs to finish its Airtable setup before participant data can be saved.',
+    };
+  }
 }
 
 async function sendEphemeral(channel, user, text, blocks = undefined) {
@@ -105,6 +130,9 @@ async function openConnectLink(body, kind) {
 async function handleAction(body) {
   const action = body.actions?.[0];
   if (!action || !store.isConfigured()) return;
+  if (body.channel && !isWaypointChannel(body.channel)) {
+    return sendEphemeral(body.channel.id, body.user.id, 'ROSie only works in channels with “waypoint” in the channel name.');
+  }
   const { user, projects } = await participant(body.user.id);
   switch (action.action_id) {
     case 'wp_connect_auth': return openConnectLink(body, 'auth');

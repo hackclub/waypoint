@@ -16,6 +16,14 @@ export async function slack(method, body) {
 
 const button = (text, action_id, value = '') => ({ type: 'button', text: { type: 'plain_text', text }, action_id, value });
 
+// Slash-command payloads include `channel_name`; interaction payloads provide a
+// channel object with `name`. Keep ROSie inside the program's dedicated channels
+// without needing an extra Slack API lookup or scope.
+export function isWaypointChannel(channel) {
+  const name = typeof channel === 'string' ? channel : channel?.name || channel?.channel_name || '';
+  return String(name).toLowerCase().includes('waypoint');
+}
+
 export function onboardingBlocks({ authConnected, hackatimeConnected, lapseConnected, hasProject, npsUrl }) {
   const actions = [];
   if (!authConnected) actions.push(button('Connect Hack Club', 'wp_connect_auth'));
