@@ -158,14 +158,15 @@ export async function syncLapseEvidence(project, user) {
 }
 
 export async function listAdminOverview() {
-  const [users, projects, sessions, submissions, fulfillments] = await Promise.all([
+  const [users, projects, sessions, submissions, fulfillments, events] = await Promise.all([
     listRecords(table('users'), { maxRecords: 100 }),
     listRecords(table('projects'), { maxRecords: 100 }),
     listRecords(table('sessions'), { maxRecords: 100 }),
     listRecords(table('submissions'), { maxRecords: 100 }),
     listRecords(table('fulfillments'), { maxRecords: 100 }),
+    listRecords(table('events'), { maxRecords: 100 }),
   ]);
-  return { users, projects, sessions, submissions, fulfillments };
+  return { users, projects, sessions, submissions, fulfillments, events };
 }
 
 export async function reviewProject(projectId, { approvedSeconds, feedback, status, reviewerJustification }) {

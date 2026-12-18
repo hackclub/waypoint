@@ -286,7 +286,13 @@ async function handler(request, response) {
     if (request.method === 'GET' && url.pathname === '/admin') {
       const admin = adminUser(request);
       if (!admin) return send(response, 302, '', { Location: '/auth/login' });
-      return send(response, 200, adminPage({ overview: await store.listAdminOverview(), csrf: adminCsrf(admin.userId) }), { 'Content-Type': 'text/html; charset=utf-8' });
+      return send(response, 200, adminPage({
+        overview: await store.listAdminOverview(),
+        csrf: adminCsrf(admin.userId),
+        tab: url.searchParams.get('tab'),
+        selectedProject: url.searchParams.get('project'),
+        integrations: integrationStatus(),
+      }), { 'Content-Type': 'text/html; charset=utf-8' });
     }
     if (request.method === 'POST' && /^\/admin\/projects\/[^/]+\/review$/.test(url.pathname)) {
       const admin = adminUser(request);
