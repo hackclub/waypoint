@@ -61,7 +61,13 @@ for (const definition of schema) {
 const errors = [];
 for (const definition of schema) {
   const actual = byName().get(definition.name);
-  if (!actual) { errors.push(`table was not created: ${definition.name}`); continue; }
+  // A missing table is expected during a dry run: it was already included in
+  // the plan above. During --apply, reaching this branch means Airtable did
+  // not return the table it was asked to create.
+  if (!actual) {
+    if (apply) errors.push(`table was not created: ${definition.name}`);
+    continue;
+  }
   const existing = new Map(actual.fields.map((candidate) => [candidate.name, candidate]));
   for (const name of [definition.primary, ...definition.fields]) {
     if (existing.has(name)) continue;
