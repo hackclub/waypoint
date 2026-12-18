@@ -273,12 +273,16 @@ async function handler(request, response) {
       if (!integrationStatus().auth || !config.appSecret) return send(response, 503, 'Hack Club Auth is not configured.');
       return send(response, 302, '', { Location: authUrl(signedToken(config.appSecret, { type: 'admin', returnTo: '/admin' }, 600)) });
     }
-    if (request.method === 'GET' && url.pathname === '/auth/callback') return handleAuthCallback(url, response);
-    if (request.method === 'GET' && url.pathname === '/hackatime/callback') return handleHackatimeCallback(url, response);
-    if (request.method === 'GET' && url.pathname === '/lapse/connect') return handleLapseConnect(url, response);
-    if (request.method === 'POST' && url.pathname === '/lapse/approve') return handleLapseApprove(request, response);
+    // Await route handlers so their failures stay inside this try/catch. Returning
+    // their promise directly lets a rejected callback escape Node's HTTP handler
+    // and can terminate the process (for example when a downstream integration is
+    // temporarily misconfigured).
+    if (request.method === 'GET' && url.pathname === '/auth/callback') return await handleAuthCallback(url, response);
+    if (request.method === 'GET' && url.pathname === '/hackatime/callback') return await handleHackatimeCallback(url, response);
+    if (request.method === 'GET' && url.pathname === '/lapse/connect') return await handleLapseConnect(url, response);
+    if (request.method === 'POST' && url.pathname === '/lapse/approve') return await handleLapseApprove(request, response);
     if (request.method === 'GET' && url.pathname === '/lapse/callback') return send(response, 200, lapseCallbackPage(), { 'Content-Type': 'text/html; charset=utf-8' });
-    if (request.method === 'POST' && url.pathname === '/lapse/callback/token') return handleLapseToken(request, response);
+    if (request.method === 'POST' && url.pathname === '/lapse/callback/token') return await handleLapseToken(request, response);
     if (request.method === 'GET' && url.pathname === '/admin') {
       const admin = adminUser(request);
       if (!admin) return send(response, 302, '', { Location: '/auth/login' });
