@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { hackatimeProjectSeconds, lapsePage, normalizeHackatimeProjects } from '../lib/store.mjs';
+import { canAttachLapseTimelapse, hackatimeProjectSeconds, lapseEvidenceUrl, lapsePage, normalizeHackatimeProjects } from '../lib/store.mjs';
 
 test('normalizes current and legacy Hackatime project responses for Slack search', () => {
   const projects = normalizeHackatimeProjects({ data: { projects: [
@@ -26,4 +26,12 @@ test('accepts the current Lapse success envelope and the legacy response shape',
   assert.deepEqual(lapsePage({ success: true, data: { timelapses: [{ id: 'one' }], nextCursor: 'two' } }), { timelapses: [{ id: 'one' }], nextCursor: 'two' });
   assert.deepEqual(lapsePage({ ok: true, data: { timelapses: [{ id: 'one' }], nextCursor: null } }), { timelapses: [{ id: 'one' }], nextCursor: '' });
   assert.throws(() => lapsePage({ success: false, message: 'expired token' }), /expired token/);
+});
+
+test('allows published Lapse evidence while its video is still processing', () => {
+  const processing = { id: 'lapse-1', visibility: 'UNLISTED', playbackUrl: null, isDraft: false };
+  assert.equal(canAttachLapseTimelapse(processing), true);
+  assert.match(lapseEvidenceUrl(processing), /\/timelapse\/lapse-1$/);
+  assert.equal(canAttachLapseTimelapse({ id: 'failed', visibility: 'FAILED_PROCESSING' }), false);
+  assert.equal(canAttachLapseTimelapse({ id: 'blocked', visibility: 'PUBLIC', blocker: 'held' }), false);
 });

@@ -176,6 +176,21 @@ export function lapsePage(body) {
   return { timelapses, nextCursor: data.nextCursor || data.next_cursor || '' };
 }
 
+// Lapse creates the published record before its video is ready. It is still
+// valid private evidence at that point: the stable timelapse page will show
+// the video once processing finishes. Do not accept a failed or withheld video.
+export function canAttachLapseTimelapse(timelapse) {
+  return Boolean(timelapse?.id)
+    && timelapse.isDraft !== true
+    && String(timelapse.visibility || '').toUpperCase() !== 'FAILED_PROCESSING'
+    && !timelapse.blocker;
+}
+
+export function lapseEvidenceUrl(timelapse) {
+  if (timelapse?.playbackUrl) return timelapse.playbackUrl;
+  return new URL(`timelapse/${encodeURIComponent(timelapse.id)}`, `${config.lapseUrl}/`).toString();
+}
+
 export async function hackatimeProjectsForUser(user) {
   const token = decryptSecret(config.appSecret, field(user, 'Hackatime Token'));
   if (!token) throw new Error('Hackatime is not connected.');
@@ -323,13 +338,12 @@ export async function syncProjectTime(project, user) {
 
   // The old /users/my/stats endpoint is a public-user endpoint and does not
   // accept an OAuth "my" identity. Use Hackatime's authenticated project API:
-  // it returns each selected project's full total for the requested program
-  // window, including work outside a Waypoint session.
+  // it returns each selected project's full total, including work outside a
+  // Waypoint session. Waypoint deliberately does not hide earlier linked
+  // project work behind a program-date window.
   const url = new URL('https://hackatime.hackclub.com/api/v1/authenticated/projects');
   url.searchParams.set('include_archived', 'true');
   url.searchParams.set('projects', projectNames.join(','));
-  if (config.programStart) url.searchParams.set('start', config.programStart);
-  if (config.programEnd) url.searchParams.set('end', config.programEnd);
   const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
   if (!response.ok) throw new Error(`Hackatime ${response.status}: ${(await response.text()).slice(0, 300)}`);
   const projects = await response.json();

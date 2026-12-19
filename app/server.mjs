@@ -253,7 +253,7 @@ async function publishSession(session, user, project) {
       channel: posted.channel,
       thread_ts: posted.ts,
       text: 'Share photos and details as you work in this thread.',
-      blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `hey <@${field(user, 'Slack ID')}>! share photos, tiny wins, questions, and details as you work — i want to see this robot take shape :3` } }],
+      blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `hey <@${field(user, 'Slack ID')}>! share photos and details as you work — i want to see this robot take shape :dozer-wave:` } }],
     });
   } catch (error) {
     console.warn('Build session was posted but ROSie could not add its thread invitation.', { sessionId: session.id, channel: posted.channel, messageTs: posted.ts, error: error.message });
@@ -370,6 +370,10 @@ async function handleAction(body) {
       ? 'Hackatime could not refresh. Reconnect it in Settings if this keeps happening; your last saved total is still shown.'
       : hardware.error
         ? 'Your saved hardware tracking could not refresh just now. Your last saved total is still shown.'
+        : time.reason === 'No Hackatime project names saved.'
+          ? 'Choose your Hackatime project in Settings to add its firmware time here.'
+          : time.reason === 'Hackatime is not connected.'
+            ? 'Reconnect Hackatime in Settings to add firmware time here.'
         : '';
     return replaceModal(body, progressModal(latest, { refreshed: !time.error && !hardware.error, warning, recent: await workHistory(latest.project), review: field(latest.project, 'Reviewer Feedback') || '' }));
   }
@@ -426,7 +430,7 @@ async function handleAction(body) {
       const session = sessions.sort((a, b) => Date.parse(field(b, 'Started At')) - Date.parse(field(a, 'Started At')))[0];
       const focus = String(field(session, 'Focus')).toLowerCase();
       const lapseTimelapses = ['pcb', 'chassis'].includes(focus)
-        ? (await store.lapseTimelapsesForUser(user)).filter((timelapse) => timelapse.playbackUrl)
+        ? (await store.lapseTimelapsesForUser(user)).filter(store.canAttachLapseTimelapse)
         : [];
       if (['pcb', 'chassis'].includes(focus) && !lapseTimelapses.length) return showNotice(body, { title: 'Add a Lapse recording', text: 'finish and publish your Lapse recording first, then come back here to attach it. Unlisted recordings work too.' });
       return openModal(body, sessionModal({ session, lapseTimelapses, prompt: sessionCompletionPrompt() }));
@@ -536,10 +540,10 @@ async function handleView(body) {
     let lapseVisibility = '';
     if (['pcb', 'chassis'].includes(focus)) {
       const lapseId = selected(body.view.state, 'lapse');
-      const timelapse = (await store.lapseTimelapsesForUser(user)).find((candidate) => candidate.id === lapseId && candidate.playbackUrl);
+      const timelapse = (await store.lapseTimelapsesForUser(user)).find((candidate) => candidate.id === lapseId && store.canAttachLapseTimelapse(candidate));
       if (!timelapse) throw new Error('Choose one of your available Lapse recordings before finishing this session.');
       if (await store.lapseRecordingClaimed(timelapse.id)) throw new Error('That Lapse recording is already attached to another completed scrap. Choose a different recording.');
-      evidenceUrl = timelapse.playbackUrl;
+      evidenceUrl = store.lapseEvidenceUrl(timelapse);
       lapseTimelapseId = timelapse.id;
       lapseDurationSeconds = Number(timelapse.duration || 0);
       lapseVisibility = String(timelapse.visibility || 'UNLISTED');
@@ -807,13 +811,14 @@ async function handler(request, response) {
               const all = participant.user ? await store.lapseTimelapsesForUser(participant.user) : [];
               const claimed = await store.claimedLapseRecordingIds();
               const options = [];
-              for (const item of all.filter((item) => item.playbackUrl && String(item.name || '').toLowerCase().includes(query)).sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0))) {
+              for (const item of all.filter((item) => store.canAttachLapseTimelapse(item) && String(item.name || '').toLowerCase().includes(query)).sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0))) {
                 if (claimed.has(String(item.id))) continue;
-                options.push({ text: { type: 'plain_text', text: `${item.name || 'Untitled Lapse'} · ${new Date(item.createdAt).toLocaleDateString()} · ${Math.round(Number(item.duration || 0) / 60)}m · ${String(item.visibility || 'UNLISTED').toLowerCase()}`.slice(0, 75), emoji: true }, value: item.id });
+                const processing = item.playbackUrl ? '' : ' · processing';
+                options.push({ text: { type: 'plain_text', text: `${item.name || 'Untitled Lapse'} · ${new Date(item.createdAt).toLocaleDateString()} · ${Math.round(Number(item.duration || 0) / 60)}m · ${String(item.visibility || 'UNLISTED').toLowerCase()}${processing}`.slice(0, 75), emoji: true }, value: item.id });
                 if (options.length === 100) break;
               }
               if (!options.length) {
-                const hasPublished = all.some((item) => item.playbackUrl);
+                const hasPublished = all.some((item) => store.canAttachLapseTimelapse(item));
                 const message = !hasPublished
                   ? 'No published Lapse recordings yet — publish one, then search again.'
                   : 'No available Lapse recording matches — it may already be used.';
