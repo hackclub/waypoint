@@ -130,12 +130,10 @@ async function openConnectLink(body, kind) {
 async function handleAction(body) {
   const action = body.actions?.[0];
   if (!action || !store.isConfigured()) return;
-  // Slack can omit a private channel's name in an interaction payload. The
-  // originating slash command has already checked its name, so only reject
-  // interactions when Slack actually supplies a non-Waypoint channel name.
-  if (body.channel?.name && !isWaypointChannel(body.channel)) {
-    return sendEphemeral(body.channel.id, body.user.id, 'ROSie only works in channels with “waypoint” in the channel name.');
-  }
+  // Channel-name checks happen when the slash command creates this ephemeral
+  // menu. Slack represents private channels inconsistently in interaction
+  // payloads (sometimes as "privategroup"), so rechecking here rejects valid
+  // actions from Waypoint private channels.
   const { user, projects } = await participant(body.user.id);
   const actionId = action.action_id.startsWith('wp_start_') ? 'wp_start' : action.action_id;
   switch (actionId) {
@@ -368,7 +366,10 @@ async function handler(request, response) {
         // API. Acknowledge first, then post the menu through the channel-aware
         // endpoint. This also keeps the command below Slack's three-second limit.
         if (!menu.blocks) return json(response, 200, menu);
-        json(response, 200, { response_type: 'ephemeral', text: 'Opening Waypoint mission control…' });
+        // An empty 200 acknowledges the command without Slack rendering its
+        // generic app identity. The following ephemeral message is authored by
+        // ROSie and therefore uses its configured display name and icon.
+        send(response, 200);
         void sendEphemeral(payload.channel_id, payload.user_id, menu.text, menu.blocks)
           .catch((error) => console.error('Unable to post Waypoint command menu', error));
         return;
