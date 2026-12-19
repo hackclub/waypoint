@@ -45,6 +45,7 @@ const numberFields = new Set(['Hackatime Seconds', 'PCB Seconds', 'Chassis Secon
 const field = (name) => ({
   name,
   type: numberFields.has(name) ? 'number' : 'singleLineText',
+  ...(numberFields.has(name) && { options: { precision: 0 } }),
 });
 const print = (message) => process.stdout.write(`${message}\n`);
 
