@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { legacyTextNumericFields } from '../lib/airtable.mjs';
 import { canAttachLapseTimelapse, hackatimeProjectSeconds, lapseEvidenceUrl, lapsePage, normalizeHackatimeProjects } from '../lib/store.mjs';
 
 test('normalizes current and legacy Hackatime project responses for Slack search', () => {
@@ -34,4 +35,10 @@ test('allows published Lapse evidence while its video is still processing', () =
   assert.match(lapseEvidenceUrl(processing), /\/timelapse\/lapse-1$/);
   assert.equal(canAttachLapseTimelapse({ id: 'failed', visibility: 'FAILED_PROCESSING' }), false);
   assert.equal(canAttachLapseTimelapse({ id: 'blocked', visibility: 'PUBLIC', blocker: 'held' }), false);
+});
+
+test('keeps older text-based tracking columns writable without changing new number fields', () => {
+  assert.deepEqual(legacyTextNumericFields({ 'Tracked Seconds': 3_600, 'Hackatime Seconds': 1_200, Name: 'Testbot' }, new Set(['Tracked Seconds'])), {
+    'Tracked Seconds': '3600', 'Hackatime Seconds': 1_200, Name: 'Testbot',
+  });
 });

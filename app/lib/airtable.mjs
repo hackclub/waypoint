@@ -14,10 +14,26 @@ function urlFor(table, recordId = '') {
   return `${apiRoot}/${encodeURIComponent(config.airtable.baseId)}/${encodeURIComponent(table)}${recordId ? `/${recordId}` : ''}`;
 }
 
-// Airtable number columns require JSON numbers. `typecast` helps with select
-// values but does not turn an arbitrary numeric string into a valid Number
-// field value, so preserve the caller's numeric type here.
-function writeFields(fields) { return fields; }
+const numericFields = new Set([
+  'Hackatime Seconds', 'PCB Seconds', 'Chassis Seconds', 'Tracked Seconds',
+  'Eligible Seconds', 'Approved Seconds', 'Lapse Timelapses', 'Lapse Duration Seconds',
+]);
+
+// Early Waypoint bases created these columns as single-line text. New bases use
+// proper number fields. Preserve numeric values first, then retry just those
+// fields as strings if Airtable says an existing column cannot take a number.
+// This keeps old participant records working without changing or deleting
+// their base schema.
+export function legacyTextNumericFields(fields, names = numericFields) {
+  return Object.fromEntries(Object.entries(fields).map(([name, value]) => [
+    name, names.has(name) && typeof value === 'number' ? String(value) : value,
+  ]));
+}
+
+function rejectedField(error) {
+  const match = String(error.message).match(/Field\s+\\?"([^"]+)\\?"\s+cannot accept/);
+  return match?.[1] || '';
+}
 
 async function request(url, options = {}) {
   assertReady();
@@ -52,11 +68,24 @@ export async function getRecord(table, recordId) {
 }
 
 export async function createRecord(table, fields) {
-  return request(`${urlFor(table)}?typecast=true`, { method: 'POST', body: JSON.stringify({ fields: writeFields(fields) }) });
+  return request(`${urlFor(table)}?typecast=true`, { method: 'POST', body: JSON.stringify({ fields }) });
 }
 
 export async function updateRecord(table, recordId, fields) {
-  return request(`${urlFor(table, recordId)}?typecast=true`, { method: 'PATCH', body: JSON.stringify({ fields: writeFields(fields) }) });
+  const url = `${urlFor(table, recordId)}?typecast=true`;
+  let candidate = fields;
+  const retried = new Set();
+  while (true) {
+    try {
+      return await request(url, { method: 'PATCH', body: JSON.stringify({ fields: candidate }) });
+    } catch (error) {
+      const name = rejectedField(error);
+      if (!String(error.message).includes('INVALID_VALUE_FOR_COLUMN') || !numericFields.has(name) || typeof fields[name] !== 'number' || retried.has(name)) throw error;
+      retried.add(name);
+      candidate = legacyTextNumericFields(candidate, new Set([name]));
+      console.warn('Airtable rejected a numeric tracking field; retrying that legacy text field.', { table, recordId, field: name });
+    }
+  }
 }
 
 export function field(record, name, fallback = '') {
