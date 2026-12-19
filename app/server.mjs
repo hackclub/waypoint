@@ -134,7 +134,8 @@ async function handleAction(body) {
     return sendEphemeral(body.channel.id, body.user.id, 'ROSie only works in channels with “waypoint” in the channel name.');
   }
   const { user, projects } = await participant(body.user.id);
-  switch (action.action_id) {
+  const actionId = action.action_id.startsWith('wp_start_') ? 'wp_start' : action.action_id;
+  switch (actionId) {
     case 'wp_connect_auth': return openConnectLink(body, 'auth');
     case 'wp_connect_hackatime': return openConnectLink(body, 'hackatime');
     case 'wp_connect_lapse': return openConnectLink(body, 'lapse');

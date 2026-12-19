@@ -34,7 +34,7 @@ export function onboardingBlocks({ authConnected, hackatimeConnected, lapseConne
     { type: 'header', text: { type: 'plain_text', text: 'Waypoint mission control' } },
     { type: 'section', text: { type: 'mrkdwn', text: hasProject ? 'Pick a part of your robot to work on, or check your progress.' : 'Connect your accounts, create your robot project, then I’ll keep the next step close by.' } },
     ...(actions.length ? [{ type: 'actions', elements: actions }] : []),
-    { type: 'actions', elements: [button('Start PCB work', 'wp_start', 'pcb'), button('Start chassis work', 'wp_start', 'chassis'), button('Start software work', 'wp_start', 'software')] },
+    { type: 'actions', elements: [button('Start PCB work', 'wp_start_pcb', 'pcb'), button('Start chassis work', 'wp_start_chassis', 'chassis'), button('Start software work', 'wp_start_software', 'software')] },
     { type: 'actions', elements: [button('My progress', 'wp_status'), button('Finish a session', 'wp_finish_session'), button('Submit robot', 'wp_submit'), ...(npsUrl ? [button('Share feedback', 'wp_nps')] : [])] },
   ];
 }
