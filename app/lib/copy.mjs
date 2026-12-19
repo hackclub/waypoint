@@ -70,7 +70,7 @@ export const rosieCopy = {
   finishHeadings: [
     "show me what you made!",
     "how'd it go?",
-    "time for a scrap!",
+    "time for an update!",
     "what have you been working on?"
   ]
 };

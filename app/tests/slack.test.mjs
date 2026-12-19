@@ -38,9 +38,19 @@ test('gives every button in an actions block a unique action id', () => {
   }
 });
 
-test('uses compact hours and minutes and exposes every major screen as a preview', () => {
+test('uses compact hours and minutes and exposes every redesigned participant screen as a preview', () => {
   assert.equal(duration(5400), '1h 30m');
-  for (const name of ['onboarding', 'missionControl', 'activeSession', 'startSession', 'finishScrap', 'robot', 'progress', 'scraps', 'settings', 'tracking', 'started', 'saved', 'cancellation', 'publicSession']) assert.ok(blockKitPreviews[name], `${name} preview`);
+  for (const name of ['welcome', 'onboardingAuth', 'onboardingHackatime', 'onboardingLapse', 'onboardingRobot', 'missionNew', 'missionReturning', 'missionActive', 'startBuilding', 'publicActive', 'finishPcb', 'finishChassis', 'finishSoftware', 'missingLapse', 'completedPublic', 'progress', 'workHistory', 'settings', 'tracking', 'submission', 'underReview', 'changesRequested']) assert.ok(blockKitPreviews[name], `${name} preview`);
+});
+
+test('start building uses visible radio choices and Mission Control has no counters or milestones', () => {
+  const focus = startSessionModal().blocks.find((block) => block.block_id === 'focus').element;
+  assert.equal(focus.type, 'radio_buttons');
+  assert.equal(focus.options.length, 3);
+  const blocks = missionControlModal({ user: { fields: { Name: 'Alex' } }, project: { fields: { 'Project Name': 'Testbot' } } }).blocks;
+  const text = JSON.stringify(blocks);
+  assert.equal(text.includes('completed scraps'), false);
+  assert.equal(text.includes('PCB Status'), false);
 });
 
 test('Hackatime linking uses Slack external selection rather than free text', () => {

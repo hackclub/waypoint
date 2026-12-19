@@ -209,6 +209,16 @@ export async function lapseRecordingClaimed(timelapseId) {
   return sessions.some((session) => field(session, 'Lapse Timelapse ID') === timelapseId && String(field(session, 'Session Status')).toLowerCase() === 'completed');
 }
 
+// Suggestion requests can return a whole Lapse library. Fetch claims once
+// rather than making one Airtable request per candidate recording.
+export async function claimedLapseRecordingIds() {
+  const sessions = await listRecords(table('sessions'), { maxRecords: 10_000 });
+  return new Set(sessions
+    .filter((session) => String(field(session, 'Session Status')).toLowerCase() === 'completed')
+    .map((session) => String(field(session, 'Lapse Timelapse ID') || ''))
+    .filter(Boolean));
+}
+
 export async function lapseTimelapsesForUser(user) {
   const token = decryptSecret(config.appSecret, field(user, 'Lapse Token'));
   if (!token) throw new Error('Lapse is not connected.');

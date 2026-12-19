@@ -9,7 +9,7 @@ import { config, integrationStatus } from './config.mjs';
 import { sessionCompletionPrompt } from './lib/copy.mjs';
 import { readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { adminPage, escapeHtml } from './lib/html.mjs';
-import { button, cancelConfirmModal, isWaypointChannel, linkAction, loadingModal, missionControlModal, milestonesModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, robotModal, scrapSavedModal, scrapsModal, selected, sessionModal, sessionStartedModal, settingsModal, slack, startSessionModal, trackingModal, value } from './lib/slack.mjs';
+import { accountModal, appHomeBlocks, button, completionSavedModal, escapeMrkdwn, isWaypointChannel, linkAction, loadingModal, missionControlModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionModal, sessionStartedModal, settingsModal, slack, startSessionModal, submissionModal, trackingModal, value, workHistoryModal } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
 import { getParticipantState } from './lib/participant-state.mjs';
@@ -48,7 +48,10 @@ function viewErrors(body) {
   if (callback === 'wp_session_finish') {
     const errors = {};
     if (!value(body.view.state, 'progress', 'value').trim()) errors.progress = 'Please leave a scrap for your build session.';
-    if (selected(body.view.state, 'lapse') === '' && body.view.blocks?.some((block) => block.block_id === 'lapse')) errors.lapse = 'Choose the Lapse recording for this hardware work.';
+    const lapse = selected(body.view.state, 'lapse');
+    if (lapse === '' && body.view.blocks?.some((block) => block.block_id === 'lapse')) errors.lapse = 'Choose the Lapse recording for this hardware work.';
+    if (lapse === '__provider_unavailable__') errors.lapse = 'Lapse is unavailable right now. Reconnect it in Settings, then try again.';
+    if (lapse === '__no_lapse_recording__') errors.lapse = 'Finish and publish a Lapse recording, then search again.';
     return errors;
   }
   return {};
@@ -211,6 +214,22 @@ async function openConnectLink(body, kind) {
   return sendEphemeral(body.channel?.id, body.user.id, `Open this secure link to connect ${name}:`, [{ type: 'section', text: { type: 'mrkdwn', text: `Connect ${name} to Waypoint.` }, accessory: { type: 'button', text: { type: 'plain_text', text: 'Connect account' }, url, action_id: 'wp_open_connect' } }]);
 }
 
+async function workHistory(project) {
+  if (!project) return [];
+  return (await store.sessionsForProject(project.id))
+    .filter((session) => String(field(session, 'Session Status')).toLowerCase() === 'completed')
+    .sort((a, b) => Date.parse(field(b, 'Finished At') || 0) - Date.parse(field(a, 'Finished At') || 0))
+    .map((session) => ({ ...session, permalink: sessionPermalink(session) }));
+}
+
+function accountUrls(slackId) {
+  return {
+    auth: connectionUrl('auth', slackId),
+    hackatime: connectionUrl('hackatime', slackId),
+    lapse: connectionUrl('lapse', slackId),
+  };
+}
+
 async function handleAction(body) {
   const action = body.actions?.[0];
   if (!action || !store.isConfigured()) return;
@@ -220,20 +239,20 @@ async function handleAction(body) {
   // actions from Waypoint private channels.
   const participantState = await getParticipantState(body.user.id);
   const { user, projects = [], project, activeSession } = participantState;
-  const actionId = action.action_id.startsWith('wp_start_') ? 'wp_start' : action.action_id;
+  const actionId = action.action_id;
+  const actionValue = action.selected_option?.value || action.value;
   if (actionId === 'wp_begin_onboarding') {
     await store.updateOnboarding(user.id, 'NEEDS_AUTH');
     return replaceModal(body, onboardingModal({ stage: 'NEEDS_AUTH' }, { connectUrls: { auth: connectionUrl('auth', body.user.id) }, guidesUrl: config.guidesUrl }));
   }
+  if (actionId === 'wp_open_home') return openModal(body, viewForState(participantState, body.user.id));
   if (actionId === 'wp_refresh_state') return refreshSurface(body.user.id, inModal(body) ? body.view.id : '');
   if (actionId === 'wp_open_start') {
     if (participantState.stage !== 'READY_TO_BUILD') return showNotice(body, { title: 'Finish setup first', text: 'finish your Waypoint setup before starting a public build session.' });
-    return replaceModal(body, startSessionModal());
+    const defaultFocus = Number(field(project, 'PCB Seconds', 0)) > 0 ? (Number(field(project, 'Chassis Seconds', 0)) === 0 ? 'chassis' : Number(field(project, 'Hackatime Seconds', 0)) === 0 ? 'software' : 'pcb') : 'pcb';
+    return replaceModal(body, startSessionModal({ defaultFocus }));
   }
-  // Older App Home cards used category-specific actions. Route them through
-  // the goal-first public session flow instead of creating an orphan record.
-  if (actionId === 'wp_start') return replaceModal(body, startSessionModal());
-  if (actionId === 'wp_finish_session') return finishModalFor(body, action.value || activeSession?.id);
+  if (actionId === 'wp_finish_session') return finishModalFor(body, actionValue || activeSession?.id);
   if (actionId === 'wp_recover_session') {
     const session = await store.getSession(action.value);
     if (!session || !(field(session, 'Participant', []) || []).includes(user?.id)) return showNotice(body, { title: 'That is not your session', text: "that's someone else's build session, frenn!" });
@@ -246,10 +265,8 @@ async function handleAction(body) {
       return showNotice(body, { title: 'Could not recover session', text: `${error.message}\n\nyour session is still saved. try recovery again after the channel setup is fixed, or cancel it.` });
     }
   }
-  if (actionId === 'wp_cancel_session') return replaceModal(body, cancelConfirmModal(action.value));
-  if (actionId === 'wp_dismiss_modal') return refreshSurface(body.user.id, body.view?.id);
   if (actionId === 'wp_confirm_cancel') {
-    const session = await store.getSession(action.value);
+    const session = await store.getSession(actionValue);
     if (!session || !(field(session, 'Participant', []) || []).includes(user?.id)) return showNotice(body, { title: 'That is not your session', text: "that's someone else's build session, frenn!" });
     const sessionProject = project || await store.getProject(field(session, 'Project', [])[0]);
     await store.cancelSession(session.id);
@@ -258,31 +275,43 @@ async function handleAction(body) {
     return replaceModal(body, noticeModal({ title: 'Session cancelled', text: 'all good — your tracked work and saved robot are still here.', buttons: [button('Back to Mission Control', 'wp_back_mission', undefined, 'primary')] }));
   }
   if (actionId === 'wp_back_mission') return refreshSurface(body.user.id, body.view?.id);
-  if (actionId === 'wp_my_robot') return project ? replaceModal(body, robotModal(project)) : undefined;
   if (actionId === 'wp_edit_robot') return project ? replaceModal(body, projectModal(project)) : undefined;
-  if (actionId === 'wp_settings') return replaceModal(body, settingsModal(participantState, { connectUrls: { auth: connectionUrl('auth', body.user.id), hackatime: connectionUrl('hackatime', body.user.id), lapse: connectionUrl('lapse', body.user.id) } }));
+  if (actionId === 'wp_settings') return replaceModal(body, settingsModal(participantState));
   if (actionId === 'wp_edit_tracking') {
     if (!project) return showNotice(body, { title: 'Name your robot first', text: 'Give your robot a name before linking code projects.' });
     await replaceModal(body, loadingModal('looking through your Hackatime projects...'));
     const detected = await store.hackatimeProjectsForUser(user);
     return slack('views.update', { view_id: body.view.id, view: trackingModal(project, { empty: detected.length === 0 }) });
   }
-  if (actionId === 'wp_milestones') return project ? replaceModal(body, milestonesModal(project)) : undefined;
-  if (actionId === 'wp_my_scraps') {
-    const scraps = project ? (await store.sessionsForProject(project.id)).filter((session) => String(field(session, 'Session Status')).toLowerCase() === 'completed').slice(-10).reverse() : [];
-    return replaceModal(body, scrapsModal(scraps));
-  }
-  if (actionId === 'wp_scraps_page') {
-    const scraps = project ? (await store.sessionsForProject(project.id)).filter((session) => String(field(session, 'Session Status')).toLowerCase() === 'completed').sort((a, b) => Date.parse(field(b, 'Finished At')) - Date.parse(field(a, 'Finished At'))) : [];
-    return replaceModal(body, scrapsModal(scraps, Number(action.value || 0)));
-  }
+  // Retired participant milestone and scrap controls intentionally do nothing.
+  // Existing records remain available to reviewers in the admin workspace.
+  if (actionId === 'wp_milestones' || actionId === 'wp_my_scraps' || actionId === 'wp_scraps_page') return;
+  if (actionId === 'wp_work_history' || actionId === 'wp_history_page') return replaceModal(body, workHistoryModal(await workHistory(project), actionId === 'wp_history_page' ? Number(actionValue || 0) : 0));
   if (actionId === 'wp_refresh_progress') {
     const time = project ? await store.syncProjectTime(project, user).catch((error) => ({ error })) : {};
     const hardware = project ? await store.syncHardwareTracking(project, user).catch((error) => ({ error })) : {};
     const latest = await getParticipantState(body.user.id);
-    return replaceModal(body, progressModal(latest, { refreshed: !time.error && !hardware.error, warning: time.error || hardware.error ? 'I could not refresh everything just now, so I am showing your last saved progress.' : '' }));
+    return replaceModal(body, progressModal(latest, { refreshed: !time.error && !hardware.error, warning: time.error || hardware.error ? 'I could not refresh everything just now, so I am showing the last saved data.' : '', recent: await workHistory(latest.project), review: field(latest.project, 'Reviewer Feedback') || '' }));
   }
-  if (actionId === 'wp_status') return replaceModal(body, progressModal(participantState));
+  if (actionId === 'wp_status') return replaceModal(body, progressModal(participantState, { recent: await workHistory(project), review: field(project, 'Reviewer Feedback') || '' }));
+  if (actionId === 'wp_account_menu') {
+    if (!['auth', 'hackatime', 'lapse'].includes(actionValue)) return;
+    const connected = actionValue === 'auth' ? Boolean(field(user, 'Hack Club ID')) : actionValue === 'hackatime' ? Boolean(field(user, 'Hackatime Token')) : Boolean(field(user, 'Lapse Token'));
+    return replaceModal(body, accountModal({ provider: actionValue, connected, connectUrl: accountUrls(body.user.id)[actionValue] }));
+  }
+  if (actionId === 'wp_disconnect_provider') {
+    if (!['auth', 'hackatime', 'lapse'].includes(actionValue)) return;
+    await store.disconnectProvider(user.id, actionValue);
+    await store.recordEvent({ type: 'provider_disconnected', slackId: body.user.id, metadata: { provider: actionValue } });
+    await publishHome(body.user.id);
+    return replaceModal(body, settingsModal(await getParticipantState(body.user.id)));
+  }
+  if (actionId === 'wp_more') {
+    if (actionValue === 'guides') return config.guidesUrl ? showNotice(body, { title: 'Build guides', text: 'The Waypoint guides have the current build requirements.', buttons: [linkAction('Open build guides', 'wp_open_guides', config.guidesUrl)] }) : undefined;
+    if (actionValue === 'submission') return replaceModal(body, submissionModal({ filloutUrl: config.filloutUrl, feedback: field(project, 'Reviewer Feedback'), status: field(project, 'Status') }));
+    if (actionValue === 'feedback') return config.npsUrl ? showNotice(body, { title: 'Feedback', text: 'Thanks for helping make Waypoint better.', buttons: [linkAction('Open feedback survey', 'wp_open_nps', config.npsUrl)] }) : showNotice(body, { title: 'Feedback', text: 'Ask a program team member for feedback or share it in the Waypoint channel.' });
+    if (actionValue === 'help') return showNotice(body, { title: 'Need a hand?', text: 'Drop your question in your build thread or the Waypoint channel. Robots can be stubborn sometimes.' });
+  }
   if (actionId.startsWith('wp_disconnect_')) return replaceModal(body, noticeModal({ title: 'Disconnect account?', text: "I’ll stop syncing this account until you connect it again. Your robot and saved scraps will not be deleted.", buttons: [button('Keep connected', 'wp_settings'), button('Disconnect', 'wp_confirm_disconnect', action.value, 'danger')] }));
   if (actionId === 'wp_confirm_disconnect') {
     await store.disconnectProvider(user.id, action.value);
@@ -296,7 +325,7 @@ async function handleAction(body) {
     case 'wp_connect_lapse': return openConnectLink(body, 'lapse');
     case 'wp_create_project':
       if (participantState.stage !== 'NEEDS_PROJECT') return showNotice(body, { title: 'Finish setup first', text: 'connect Hack Club, Hackatime, and Lapse before creating your robot.' });
-      return openModal(body, projectModal());
+      return replaceModal(body, projectModal());
     case 'wp_start': {
       if (!user || projects.length === 0) return showNotice(body, { title: 'Create your project', text: 'Create your robot project first so this session has somewhere to go.' });
       if ((await store.openSessionsForUser(user.id)).length) return showNotice(body, { title: 'Finish your current session', text: 'you already have a build session open! finish it before starting another one.' });
@@ -381,21 +410,18 @@ async function handleView(body) {
     await store.recordEvent({ type: 'project_created', slackId: body.user.id, projectId: project.id });
     if (body.view.root_view_id) await refreshSurface(body.user.id, body.view.root_view_id).catch((error) => console.error('Unable to refresh Mission Control after project creation', error));
     await publishHome(body.user.id);
-    await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'Meet your robot!', text: 'Mission Control is ready whenever you are.', buttons: [button('Open Mission Control', 'wp_back_mission', undefined, 'primary')] }) });
+    await refreshSurface(body.user.id, body.view.id);
   }
   if (callback === 'wp_project_edit') {
     const metadata = JSON.parse(body.view.private_metadata || '{}');
     const project = metadata.projectId ? await store.getProject(metadata.projectId) : null;
     if (!project || !(field(project, 'Participant', []) || []).includes(user.id)) throw new Error('That robot is no longer available.');
-    await store.updateProject(project.id, { name: value(body.view.state, 'name', 'value'), description: value(body.view.state, 'description', 'value'), repoUrl: value(body.view.state, 'repo', 'value'), hackatimeProjects: value(body.view.state, 'hackatime', 'value') });
+    await store.updateProject(project.id, { name: value(body.view.state, 'name', 'value'), repoUrl: value(body.view.state, 'repo', 'value') });
     await publishHome(body.user.id);
+    await slack('views.update', { view_id: body.view.id, view: settingsModal(await getParticipantState(body.user.id)) });
   }
   if (callback === 'wp_milestones') {
-    const metadata = JSON.parse(body.view.private_metadata || '{}');
-    const project = metadata.projectId ? await store.getProject(metadata.projectId) : null;
-    if (!project || !(field(project, 'Participant', []) || []).includes(user.id)) throw new Error('That robot is no longer available.');
-    await store.updateProject(project.id, { pcbStatus: selected(body.view.state, 'pcb'), chassisStatus: selected(body.view.state, 'chassis'), softwareStatus: selected(body.view.state, 'software') });
-    await publishHome(body.user.id);
+    throw new Error('Manual component milestones are no longer part of Waypoint. Use a build session or the official submission flow.');
   }
   if (callback === 'wp_tracking_edit') {
     const metadata = JSON.parse(body.view.private_metadata || '{}');
@@ -409,7 +435,7 @@ async function handleView(body) {
     await store.syncProjectTime(await store.getProject(project.id), user).catch(() => undefined);
     await store.recordEvent({ type: 'hackatime_projects_updated', slackId: body.user.id, projectId: project.id, metadata: { count: chosen.length } });
     await publishHome(body.user.id);
-    await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'Projects saved', text: chosen.length ? 'I will now count the full history of these detected code projects.' : 'No code projects are linked yet. You can keep building and link one later.', buttons: [button('Back to settings', 'wp_settings', undefined, 'primary')] }) });
+    await slack('views.update', { view_id: body.view.id, view: settingsModal(await getParticipantState(body.user.id)) });
   }
   if (callback === 'wp_session_finish') {
     const metadata = JSON.parse(body.view.private_metadata || '{}');
@@ -439,20 +465,22 @@ async function handleView(body) {
     await store.syncLapseEvidence(project, user).catch((error) => ({ error: error.message }));
     if (field(session, 'Slack Channel ID') && field(session, 'Slack Message TS')) {
       await slack('chat.update', { channel: field(session, 'Slack Channel ID'), ts: field(session, 'Slack Message TS'), text: 'Waypoint session completed', blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(project, 'Project Name'), focus, goal: field(session, 'Goal'), sessionStatus: 'Completed', sessionId: session.id }) });
-      await slack('chat.postMessage', { channel: field(session, 'Slack Channel ID'), thread_ts: field(session, 'Slack Message TS'), text: `<@${field(user, 'Slack ID')}> finished building!!\n${value(body.view.state, 'progress', 'value')}` });
+      const publicUpdate = escapeMrkdwn(value(body.view.state, 'progress', 'value'));
+      await slack('chat.postMessage', { channel: field(session, 'Slack Channel ID'), thread_ts: field(session, 'Slack Message TS'), text: 'Waypoint build update', blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `*<@${field(user, 'Slack ID')}> shared a build update*\n${publicUpdate}` } }] });
     }
     await store.recordEvent({ type: 'session_logged', slackId: body.user.id, projectId: project.id, metadata: { ...(sync.error && { trackingSyncError: sync.error }), ...(hardware.error && { hardwareSyncError: hardware.error }) } });
     if (body.view.root_view_id) await refreshSurface(body.user.id, body.view.root_view_id).catch((error) => console.error('Unable to refresh Mission Control after session completion', error));
     await publishHome(body.user.id);
     const tracking = sync.error || hardware.error ? 'refresh pending — open Progress to try again.' : 'refreshed';
-    await slack('views.update', { view_id: body.view.id, view: scrapSavedModal({ tracking }) });
+    await slack('views.update', { view_id: body.view.id, view: completionSavedModal({ tracking, permalink: sessionPermalink(session) }) });
   }
 }
 
 async function publishHome(slackId) {
   if (!store.isConfigured() || !integrationStatus().slack) return;
-  const { view } = await refreshSurface(slackId);
-  await slack('views.publish', { user_id: slackId, view: { type: 'home', blocks: view.blocks } });
+  const state = await getParticipantState(slackId);
+  if (state.activeSession) state.activeSession = { ...state.activeSession, permalink: sessionPermalink(state.activeSession) };
+  await slack('views.publish', { user_id: slackId, view: { type: 'home', blocks: appHomeBlocks(state) } });
 }
 
 async function handleAuthCallback(url, response) {
@@ -484,7 +512,7 @@ async function handleHackatimeCallback(url, response) {
   await store.updateOnboarding(updated.id, 'NEEDS_LAPSE');
   await store.recordEvent({ type: 'hackatime_connected', slackId: state.slackId });
   await publishHome(state.slackId).catch((error) => console.error('Unable to refresh Slack home after Hackatime', error));
-  return send(response, 200, connectedPage('Hackatime is connected. Add your project name in Waypoint if you have not already, then use My progress in Slack to sync safely.'), { 'Content-Type': 'text/html; charset=utf-8' });
+  return send(response, 200, connectedPage('Hackatime is connected. Return to Slack to name your robot or enter Mission Control. You can link detected code projects later in Settings.'), { 'Content-Type': 'text/html; charset=utf-8' });
 }
 
 async function handleLapseConnect(url, response) {
@@ -689,11 +717,19 @@ async function handler(request, response) {
             const query = String(body.value || '').toLowerCase();
             if (body.block_id === 'lapse') {
               const all = participant.user ? await store.lapseTimelapsesForUser(participant.user) : [];
+              const claimed = await store.claimedLapseRecordingIds();
               const options = [];
               for (const item of all.filter((item) => item.playbackUrl && String(item.name || '').toLowerCase().includes(query)).sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0))) {
-                if (await store.lapseRecordingClaimed(item.id)) continue;
+                if (claimed.has(String(item.id))) continue;
                 options.push({ text: { type: 'plain_text', text: `${item.name || 'Untitled Lapse'} · ${new Date(item.createdAt).toLocaleDateString()} · ${Math.round(Number(item.duration || 0) / 60)}m · ${String(item.visibility || 'UNLISTED').toLowerCase()}`.slice(0, 75), emoji: true }, value: item.id });
                 if (options.length === 100) break;
+              }
+              if (!options.length) {
+                const hasPublished = all.some((item) => item.playbackUrl);
+                const message = !hasPublished
+                  ? 'No published Lapse recordings yet — publish one, then search again.'
+                  : 'No available Lapse recording matches — it may already be used.';
+                options.push({ text: { type: 'plain_text', text: message.slice(0, 75), emoji: true }, value: '__no_lapse_recording__' });
               }
               return json(response, 200, { options });
             }
@@ -701,8 +737,9 @@ async function handler(request, response) {
             const options = all.filter((item) => String(item.name).toLowerCase().includes(query)).slice(0, 100).map((item) => ({ text: { type: 'plain_text', text: `${item.name} · ${Math.round(Number(item.total_seconds || 0) / 60)}m${item.archived ? ' · archived' : ''}`.slice(0, 75), emoji: true }, value: item.name }));
             return json(response, 200, { options });
           } catch (error) {
-            console.error('Hackatime project suggestion failed', error);
-            return json(response, 200, { options: [] });
+            console.error('External select suggestion failed', error);
+            const label = body.block_id === 'lapse' ? 'Lapse is unavailable — reconnect it in Settings, then try again.' : 'Hackatime is unavailable — reconnect it in Settings, then try again.';
+            return json(response, 200, { options: [{ text: { type: 'plain_text', text: label.slice(0, 75), emoji: true }, value: '__provider_unavailable__' }] });
           }
         }
         if (body.type === 'view_submission') {
@@ -712,7 +749,17 @@ async function handler(request, response) {
           json(response, 200, processing ? { response_action: 'update', view: loadingModal('one sec, I am saving that for you...') } : {});
           void handleView(body).catch(async (error) => {
             console.error('Waypoint view submission failed', error);
-            if (body.view?.id) await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'I could not save that just now. Your existing work is safe — try again, or open Mission Control to recover.' }) }).catch(console.error);
+            if (!body.view?.id) return;
+            if (body.view.callback_id === 'wp_session_finish') {
+              const metadata = JSON.parse(body.view.private_metadata || '{}');
+              const session = metadata.sessionId ? await store.getSession(metadata.sessionId).catch(() => null) : null;
+              if (session) {
+                const lapse = selected(body.view.state, 'lapse');
+                const lapseLabel = body.view.state?.values?.lapse?.value?.selected_option?.text?.text || '';
+                return slack('views.update', { view_id: body.view.id, view: sessionModal({ session, prompt: metadata.prompt || sessionCompletionPrompt(), initial: { progress: value(body.view.state, 'progress', 'value'), evidence: value(body.view.state, 'evidence', 'value'), lapse, lapseLabel }, error: 'I could not save that just now. Check your connection or evidence, then try again.' }) }).catch(console.error);
+              }
+            }
+            await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'I could not save that just now. Your existing work is safe — try again, or open Mission Control to recover.' }) }).catch(console.error);
           });
           return;
         }

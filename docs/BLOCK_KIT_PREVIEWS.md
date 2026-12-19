@@ -8,4 +8,4 @@ Run this from the repository root, then paste one top-level object at a time int
 node scripts/print-block-kit-previews.mjs
 ```
 
-Included previews: sequential onboarding, Mission Control (idle and active), Start building, Submit a scrap, My robot, Progress, Scraps, Settings, Hackatime project linking, session-started confirmation, scrap-saved confirmation, cancellation confirmation, and the public session post. The production handlers use these same builders; the preview data is not a separate mock layout.
+Included previews: Welcome; every onboarding step; new, returning, and active Mission Control; Start building; active and completed public builds; PCB, chassis, and software completion forms; the missing-Lapse state; Progress; Work history; Settings; Hackatime project linking; submission readiness; under review; and changes requested. The production handlers use these same builders; the preview data is not a separate mock layout.
