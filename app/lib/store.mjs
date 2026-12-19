@@ -138,23 +138,27 @@ export async function syncLapseEvidence(project, user) {
   const token = decryptSecret(config.appSecret, field(user, 'Lapse Token'));
   const projectNames = String(field(project, 'Hackatime Projects')).split(',').map((name) => name.trim()).filter(Boolean);
   if (!token || projectNames.length === 0) return { synced: false, reason: token ? 'No Hackatime project names saved.' : 'Lapse is not connected.' };
-  const results = await Promise.all(projectNames.map(async (projectKey) => {
-    const url = new URL(`${config.lapse.apiUrl}/hackatime/myTimelapsesForProject`);
-    url.searchParams.set('projectKey', projectKey);
+  const timelapses = [];
+  let cursor = '';
+  do {
+    const url = new URL(`${config.lapse.apiUrl}/timelapse/myPublishedTimelapses`);
+    url.searchParams.set('limit', '100');
+    if (cursor) url.searchParams.set('cursor', cursor);
     const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
     if (!response.ok) throw new Error(`Lapse ${response.status}: ${(await response.text()).slice(0, 300)}`);
     const body = await response.json();
     if (!body.ok) throw new Error(`Lapse: ${body.message || body.error || 'request failed'}`);
-    return body.data.timelapses || [];
-  }));
-  const timelapses = results.flat();
-  const urls = [...new Set(timelapses.map((timelapse) => timelapse.playbackUrl).filter(Boolean))];
+    timelapses.push(...(body.data?.timelapses || []));
+    cursor = body.data?.nextCursor || '';
+  } while (cursor);
+  const matchingTimelapses = timelapses.filter((timelapse) => projectNames.includes(timelapse.hackatimeProject));
+  const urls = [...new Set(matchingTimelapses.map((timelapse) => timelapse.playbackUrl).filter(Boolean))];
   await updateRecord(table('projects'), project.id, {
-    'Lapse Timelapses': timelapses.length,
+    'Lapse Timelapses': matchingTimelapses.length,
     'Lapse Evidence URLs': urls.join('\n'),
     'Last Lapse Synced At': now(),
   });
-  return { synced: true, count: timelapses.length, urls };
+  return { synced: true, count: matchingTimelapses.length, urls };
 }
 
 export async function listAdminOverview() {

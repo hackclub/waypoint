@@ -48,6 +48,7 @@ export const config = {
   lapse: {
     apiUrl: optional('LAPSE_API_URL', 'https://api.lapse.hackclub.com/api').replace(/\/$/, ''),
     clientId: optional('LAPSE_CLIENT_ID'),
+    clientSecret: optional('LAPSE_CLIENT_SECRET'),
   },
   filloutWebhookSecret: optional('FILLOUT_WEBHOOK_SECRET'),
   reminders: {
@@ -62,7 +63,7 @@ export function integrationStatus() {
     airtable: Boolean(config.airtable.token && config.airtable.baseId),
     auth: Boolean(config.auth.clientId && config.auth.clientSecret && config.auth.authorizationUrl && config.auth.tokenUrl && config.auth.userInfoUrl),
     hackatime: Boolean(config.hackatime.clientId && config.hackatime.clientSecret && config.programStart && config.programEnd),
-    lapse: Boolean(config.lapse.clientId),
+    lapse: Boolean(config.lapse.clientId && config.lapse.clientSecret),
   };
 }
 

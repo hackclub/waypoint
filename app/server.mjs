@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { URL, URLSearchParams } from 'node:url';
+import crypto from 'node:crypto';
 
 import { config, integrationStatus } from './config.mjs';
 import { readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
@@ -44,6 +45,10 @@ function cookieHeader(name, value, maxAge = 60 * 60 * 8) {
 }
 
 function absolute(pathname) { return new URL(pathname, `${config.publicUrl}/`).toString(); }
+
+function connectedPage(message) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Waypoint connected</title><link rel="stylesheet" href="/fonts.css"><style>html,body{min-height:100%;margin:0;background:#141414;color:#f2e5b7}body{display:grid;place-items:center;font-family:'IBM Plex Mono',ui-monospace,monospace;text-align:center;padding:2rem;box-sizing:border-box}main{max-width:42rem}h1{margin:0 0 1.5rem;color:#f0b323;font-family:'Press Start 2P',monospace;font-size:clamp(1.1rem,3vw,1.75rem);line-height:1.7;text-transform:uppercase}p{margin:0;font-size:1rem;line-height:1.8}</style></head><body><main><h1>Waypoint</h1><p>${message}</p></main></body></html>`;
+}
 
 function authUrl(state) {
   const url = new URL(config.auth.authorizationUrl);
@@ -119,7 +124,7 @@ async function sendEphemeral(channel, user, text, blocks = undefined) {
 
 async function openConnectLink(body, kind) {
   if (!config.appSecret) throw new Error('WAYPOINT_APP_SECRET is not configured');
-  const state = signedToken(config.appSecret, { type: kind, slackId: body.user.id }, 10 * 60);
+  const state = signedToken(config.appSecret, { type: kind, slackId: body.user.id, ...(kind === 'lapse' && { codeVerifier: crypto.randomBytes(32).toString('base64url') }) }, 10 * 60);
   const ready = kind === 'auth' ? integrationStatus().auth : kind === 'hackatime' ? integrationStatus().hackatime : integrationStatus().lapse;
   if (!ready) throw new Error(`${kind === 'auth' ? 'Hack Club Auth' : 'Hackatime'} is not configured yet.`);
   const name = kind === 'auth' ? 'Hack Club Auth' : kind === 'hackatime' ? 'Hackatime' : 'Lapse';
@@ -215,7 +220,7 @@ async function handleAuthCallback(url, response) {
   if (state.type === 'auth') {
     await store.upsertUserFromSlack({ slackId: state.slackId, ...profile });
     await store.recordEvent({ type: 'hack_club_auth_connected', slackId: state.slackId });
-    return send(response, 200, '<!doctype html><title>Waypoint connected</title><p>Hack Club Auth is connected. You can close this window and return to Slack.</p>', { 'Content-Type': 'text/html; charset=utf-8' });
+    return send(response, 200, connectedPage('Hack Club Auth is connected. You can close this window and return to Slack.'), { 'Content-Type': 'text/html; charset=utf-8' });
   }
   if (!profile.email || !config.admins.has(profile.email.toLowerCase())) return send(response, 403, 'This Hack Club account is not authorized to administer Waypoint.');
   const user = await store.upsertUserFromSlack({ slackId: `admin:${profile.hackClubId}`, ...profile });
@@ -233,48 +238,38 @@ async function handleHackatimeCallback(url, response) {
   return send(response, 200, '<!doctype html><title>Hackatime connected</title><p>Hackatime is connected. Add your project name in Waypoint if you have not already, then use My progress in Slack to sync safely.</p>', { 'Content-Type': 'text/html; charset=utf-8' });
 }
 
-async function lapseAuthorization(method, body) {
-  const response = await fetch(`${config.lapse.apiUrl}/oauth/authorize`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) throw new Error(`Lapse authorization failed (${response.status})`);
-  const result = await response.json();
-  if (!result.ok) throw new Error(`Lapse authorization failed: ${result.message || result.error || 'unknown error'}`);
-  return result.data;
-}
-
-function lapseCallbackPage() {
-  return `<!doctype html><meta charset="utf-8"><title>Connecting Lapse</title><p id="status">Connecting Lapse…</p><script>const p=new URLSearchParams(location.hash.slice(1));fetch('/lapse/callback/token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:p.get('state'),access_token:p.get('access_token'),error:p.get('error')})}).then(async r=>{document.querySelector('#status').textContent=r.ok?'Lapse is connected. You can close this window and return to Slack.':await r.text()}).catch(()=>document.querySelector('#status').textContent='Could not connect Lapse. Return to Slack and try again.')</script>`;
-}
-
 async function handleLapseConnect(url, response) {
   const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
-  if (!state || state.type !== 'lapse' || !integrationStatus().lapse) return send(response, 400, 'This Lapse connection link is invalid, expired, or not configured.');
-  const request = { client_id: config.lapse.clientId, redirect_uri: absolute('/lapse/callback'), scope: ['timelapse:read', 'user:read'], state: url.searchParams.get('state') };
-  const result = await lapseAuthorization('POST', request);
-  if (result.redirectUrl) return send(response, 302, '', { Location: result.redirectUrl });
-  return send(response, 200, `<!doctype html><meta charset="utf-8"><title>Connect Lapse</title><h1>Connect Lapse to Waypoint</h1><p>Waypoint requests read-only access to your published and unlisted timelapses so it can attach evidence to the matching Hackatime project.</p><form method="post" action="/lapse/approve"><input type="hidden" name="state" value="${url.searchParams.get('state').replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"><button type="submit">Allow read-only access</button></form>`, { 'Content-Type': 'text/html; charset=utf-8' });
+  if (!state || state.type !== 'lapse' || !state.codeVerifier || !integrationStatus().lapse) return send(response, 400, 'This Lapse connection link is invalid, expired, or not configured.');
+  const authorizeUrl = new URL(`${config.lapse.apiUrl}/auth/authorize`);
+  authorizeUrl.search = new URLSearchParams({
+    client_id: config.lapse.clientId,
+    redirect_uri: absolute('/lapse/callback'),
+    response_type: 'code',
+    scope: 'timelapse:read user:read',
+    state: url.searchParams.get('state'),
+    code_challenge: crypto.createHash('sha256').update(state.codeVerifier).digest('base64url'),
+    code_challenge_method: 'S256',
+  }).toString();
+  return send(response, 302, '', { Location: authorizeUrl.toString() });
 }
 
-async function handleLapseApprove(request, response) {
-  const body = form(await rawBody(request));
-  const state = readSignedToken(config.appSecret, body.state);
-  if (!state || state.type !== 'lapse') return send(response, 400, 'This Lapse connection link is invalid or expired.');
-  const result = await lapseAuthorization('PUT', { client_id: config.lapse.clientId, redirect_uri: absolute('/lapse/callback'), scope: ['timelapse:read', 'user:read'], state: body.state, consent: true });
-  return result.redirectUrl ? send(response, 302, '', { Location: result.redirectUrl }) : send(response, 502, 'Lapse did not return a redirect URL.');
-}
-
-async function handleLapseToken(request, response) {
-  const body = JSON.parse(await rawBody(request));
-  const state = readSignedToken(config.appSecret, body.state);
-  if (!state || state.type !== 'lapse' || body.error || !body.access_token) return send(response, 400, 'Lapse authorization was not completed.');
+async function handleLapseCallback(url, response) {
+  const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
+  if (!state || state.type !== 'lapse' || !state.codeVerifier || !url.searchParams.get('code')) return send(response, 400, 'Lapse authorization was not completed.');
+  const token = await oauthToken(`${config.lapse.apiUrl}/auth/token`, {
+    grant_type: 'authorization_code',
+    code: url.searchParams.get('code'),
+    redirect_uri: absolute('/lapse/callback'),
+    client_id: config.lapse.clientId,
+    client_secret: config.lapse.clientSecret,
+    code_verifier: state.codeVerifier,
+  });
   const user = await store.getUserBySlack(state.slackId);
   if (!user) return send(response, 400, 'Connect Hack Club Auth from Slack before connecting Lapse.');
-  await store.upsertUserFromSlack({ slackId: state.slackId, lapseToken: body.access_token });
+  await store.upsertUserFromSlack({ slackId: state.slackId, lapseToken: token.access_token });
   await store.recordEvent({ type: 'lapse_connected', slackId: state.slackId });
-  return json(response, 200, { ok: true });
+  return send(response, 200, '<!doctype html><title>Lapse connected</title><p>Lapse is connected. You can close this window and return to Slack.</p>', { 'Content-Type': 'text/html; charset=utf-8' });
 }
 
 function adminUser(request) {
@@ -310,9 +305,7 @@ async function handler(request, response) {
     if (request.method === 'GET' && url.pathname === '/auth/callback') return await handleAuthCallback(url, response);
     if (request.method === 'GET' && url.pathname === '/hackatime/callback') return await handleHackatimeCallback(url, response);
     if (request.method === 'GET' && url.pathname === '/lapse/connect') return await handleLapseConnect(url, response);
-    if (request.method === 'POST' && url.pathname === '/lapse/approve') return await handleLapseApprove(request, response);
-    if (request.method === 'GET' && url.pathname === '/lapse/callback') return send(response, 200, lapseCallbackPage(), { 'Content-Type': 'text/html; charset=utf-8' });
-    if (request.method === 'POST' && url.pathname === '/lapse/callback/token') return await handleLapseToken(request, response);
+    if (request.method === 'GET' && url.pathname === '/lapse/callback') return await handleLapseCallback(url, response);
     if (request.method === 'GET' && url.pathname === '/admin') {
       const admin = adminUser(request);
       if (!admin) return send(response, 302, '', { Location: '/auth/login' });
