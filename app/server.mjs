@@ -16,6 +16,19 @@ import { getParticipantState } from './lib/participant-state.mjs';
 
 const staticRoot = path.resolve(process.cwd(), 'website/dist');
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.xml': 'application/xml', '.json': 'application/json' };
+// OAuth returns in a browser, while the participant is still looking at Slack.
+// Keep a short-lived view reference so the visible private menu can advance
+// immediately after a successful account connection.
+const openParticipantViews = new Map();
+const rememberParticipantView = (slackId, viewId) => { if (slackId && viewId) openParticipantViews.set(slackId, { viewId, expiresAt: Date.now() + 15 * 60_000 }); };
+const participantStateCache = new Map();
+async function getCachedParticipantState(slackId, { fresh = false } = {}) {
+  const cached = participantStateCache.get(slackId);
+  if (!fresh && cached?.expiresAt > Date.now()) return cached.value;
+  const value = await getParticipantState(slackId);
+  participantStateCache.set(slackId, { value, expiresAt: Date.now() + 20_000 });
+  return value;
+}
 
 function send(response, status, body = '', headers = {}) {
   response.writeHead(status, { 'Cache-Control': 'no-store', ...headers });
@@ -117,9 +130,12 @@ function viewForState(state, slackId) {
 }
 
 async function refreshSurface(slackId, viewId = '') {
-  const state = await getParticipantState(slackId);
+  const state = await getCachedParticipantState(slackId, { fresh: true });
   const view = viewForState(state, slackId);
-  if (viewId) await slack('views.update', { view_id: viewId, view });
+  const remembered = openParticipantViews.get(slackId);
+  const target = viewId || (remembered?.expiresAt > Date.now() ? remembered.viewId : '');
+  if (target) await slack('views.update', { view_id: target, view });
+  if (target) rememberParticipantView(slackId, target);
   return { state, view };
 }
 
@@ -163,11 +179,14 @@ async function sendEphemeral(channel, user, text, blocks = undefined) {
 const inModal = (body) => body.view?.type === 'modal';
 
 async function openModal(body, view) {
-  return slack(inModal(body) ? 'views.push' : 'views.open', { trigger_id: body.trigger_id, view });
+  const opened = await slack(inModal(body) ? 'views.push' : 'views.open', { trigger_id: body.trigger_id, view });
+  rememberParticipantView(body.user?.id, opened.view?.id);
+  return opened;
 }
 
 async function replaceModal(body, view) {
   if (!inModal(body)) return openModal(body, view);
+  rememberParticipantView(body.user?.id, body.view.id);
   return slack('views.update', { view_id: body.view.id, view });
 }
 
@@ -239,7 +258,7 @@ async function handleAction(body) {
   // menu. Slack represents private channels inconsistently in interaction
   // payloads (sometimes as "privategroup"), so rechecking here rejects valid
   // actions from Waypoint private channels.
-  const participantState = await getParticipantState(body.user.id);
+  const participantState = await getCachedParticipantState(body.user.id);
   const { user, projects = [], project, activeSession } = participantState;
   const actionId = action.action_id;
   const actionValue = action.selected_option?.value || action.value;
@@ -279,7 +298,7 @@ async function handleAction(body) {
     await store.cancelSession(session.id);
     if (field(session, 'Slack Channel ID') && field(session, 'Slack Message TS')) await slack('chat.update', { channel: field(session, 'Slack Channel ID'), ts: field(session, 'Slack Message TS'), text: 'Waypoint session cancelled', blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(sessionProject, 'Project Name'), focus: field(session, 'Focus'), goal: field(session, 'Goal'), sessionStatus: 'Cancelled', sessionId: session.id }) });
     await publishHome(body.user.id);
-    return replaceModal(body, noticeModal({ title: 'Session cancelled', text: 'all good — your tracked work and saved robot are still here.', buttons: [button('Back to Mission Control', 'wp_back_mission', undefined, 'primary')] }));
+    return replaceModal(body, noticeModal({ title: 'Session cancelled', text: 'all good — your tracked work and saved robot are still here.', buttons: [button('Back to Your Waypoint', 'wp_back_mission', undefined, 'primary')] }));
   }
   if (actionId === 'wp_back_mission') return refreshSurface(body.user.id, body.view?.id);
   if (actionId === 'wp_edit_robot') return project ? replaceModal(body, projectModal(project)) : undefined;
@@ -406,7 +425,7 @@ async function handleView(body) {
         await publishSession(session, user, current.project);
       } catch (error) {
         await store.markSessionPublishFailed(session.id, error.message);
-      throw new Error('I could not post your build session publicly. Your saved session is waiting safely in Mission Control, where you can recover or cancel it.');
+      throw new Error('I could not post your build session publicly. Your saved session is waiting safely in Your Waypoint, where you can recover or cancel it.');
       }
       await store.recordEvent({ type: 'session_started', slackId: body.user.id, projectId: current.project.id, metadata: { sessionId: session.id, focus } });
       await publishHome(body.user.id);
@@ -505,6 +524,7 @@ async function handleAuthCallback(url, response) {
     await store.updateOnboarding(user.id, profile.eligibility === 'Eligible' ? 'NEEDS_HACKATIME' : 'ELIGIBILITY_PENDING');
     await store.recordEvent({ type: 'hack_club_auth_connected', slackId: state.slackId });
     await publishHome(state.slackId).catch((error) => console.error('Unable to refresh Slack home after Hack Club Auth', error));
+    await refreshSurface(state.slackId).catch((error) => console.error('Unable to refresh open Waypoint view after Hack Club Auth', error));
     return send(response, 200, connectedPage('Hack Club Auth is connected. You can close this window and return to Slack.'), { 'Content-Type': 'text/html; charset=utf-8' });
   }
   if (!profile.email || !config.admins.has(profile.email.toLowerCase())) return send(response, 403, 'This Hack Club account is not authorized to administer Waypoint.');
@@ -522,7 +542,8 @@ async function handleHackatimeCallback(url, response) {
   await store.updateOnboarding(updated.id, 'NEEDS_LAPSE');
   await store.recordEvent({ type: 'hackatime_connected', slackId: state.slackId });
   await publishHome(state.slackId).catch((error) => console.error('Unable to refresh Slack home after Hackatime', error));
-  return send(response, 200, connectedPage('Hackatime is connected. Return to Slack to name your robot or enter Mission Control. You can link detected code projects later in Settings.'), { 'Content-Type': 'text/html; charset=utf-8' });
+  await refreshSurface(state.slackId).catch((error) => console.error('Unable to refresh open Waypoint view after Hackatime', error));
+  return send(response, 200, connectedPage('Hackatime is connected. Return to Slack to name your robot or open Your Waypoint. You can link detected code projects later in Settings.'), { 'Content-Type': 'text/html; charset=utf-8' });
 }
 
 async function handleLapseConnect(url, response) {
@@ -558,6 +579,7 @@ async function handleLapseCallback(url, response) {
   await store.updateOnboarding(updated.id, 'NEEDS_PROJECT');
   await store.recordEvent({ type: 'lapse_connected', slackId: state.slackId });
   await publishHome(state.slackId).catch((error) => console.error('Unable to refresh Slack home after Lapse', error));
+  await refreshSurface(state.slackId).catch((error) => console.error('Unable to refresh open Waypoint view after Lapse', error));
   return send(response, 200, connectedPage('Lapse is connected. You can close this window and return to Slack.'), { 'Content-Type': 'text/html; charset=utf-8' });
 }
 
@@ -716,7 +738,7 @@ async function handler(request, response) {
             try { await refreshSurface(payload.user_id, opened.view.id); }
             catch (error) { console.error('Unable to load Waypoint', error); await slack('views.update', { view_id: opened.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'i could not load your Waypoint data right now. please try `/waypoint` again in a moment.' }) }); }
           })
-          .catch((error) => sendEphemeral(payload.channel_id, payload.user_id, 'ROSie could not open Mission Control. Please try `/waypoint` again.').catch(() => console.error('Unable to deliver Slack fallback', error)));
+          .catch((error) => sendEphemeral(payload.channel_id, payload.user_id, 'ROSie could not open Your Waypoint. Please try `/waypoint` again.').catch(() => console.error('Unable to deliver Slack fallback', error)));
         return;
       }
       if (url.pathname === '/slack/interactions') {
@@ -769,14 +791,14 @@ async function handler(request, response) {
                 return slack('views.update', { view_id: body.view.id, view: sessionModal({ session, prompt: metadata.prompt || sessionCompletionPrompt(), initial: { progress: value(body.view.state, 'progress', 'value'), evidence: value(body.view.state, 'evidence', 'value'), lapse, lapseLabel }, error: 'I could not save that just now. Check your connection or evidence, then try again.' }) }).catch(console.error);
               }
             }
-            await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'I could not save that just now. Your existing work is safe — try again, or open Mission Control to recover.' }) }).catch(console.error);
+            await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'I could not save that just now. Your existing work is safe — try again, or open Your Waypoint to recover.' }) }).catch(console.error);
           });
           return;
         }
         json(response, 200, {});
         if (body.type === 'block_actions') void handleAction(body).catch(async (error) => {
           console.error('Waypoint action failed', error);
-          if (body.view?.type === 'modal') await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'I could not do that just now. Please try again, or open Mission Control to recover.' }) }).catch(console.error);
+          if (body.view?.type === 'modal') await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'I could not do that just now. Please try again, or open Your Waypoint to recover.' }) }).catch(console.error);
         });
         return;
       }
