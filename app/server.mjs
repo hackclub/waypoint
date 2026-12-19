@@ -9,7 +9,7 @@ import { config, integrationStatus } from './config.mjs';
 import { sessionCompletionPrompt } from './lib/copy.mjs';
 import { readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { adminPage, escapeHtml } from './lib/html.mjs';
-import { accountModal, appHomeBlocks, button, categoryStartModal, completionSavedModal, escapeMrkdwn, isWaypointChannel, linkAction, loadingModal, missionControlModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionModal, sessionStartedModal, settingsModal, slack, startSessionModal, submissionModal, trackingModal, value, waypointDashboard, workHistoryModal } from './lib/slack.mjs';
+import { accountModal, appHomeBlocks, button, categoryStartModal, completionSavedModal, escapeMrkdwn, isWaypointChannel, linkAction, loadingModal, missionControlModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionModal, sessionStartedModal, settingsModal, slack, submissionModal, trackingModal, value, waypointDashboard, workHistoryModal } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
 import { getParticipantState } from './lib/participant-state.mjs';
@@ -126,7 +126,7 @@ function viewForState(state, slackId) {
   if (state.stage === 'BLOCKED') return noticeModal({ title: 'Waypoint access paused', text: 'your Waypoint access is paused. please contact the program team for help.' });
   if (!['READY_TO_BUILD', 'ACTIVE_SESSION'].includes(state.stage)) return onboardingModal(state, { connectUrls, guidesUrl: config.guidesUrl });
   if (state.activeSession) state.activeSession = { ...state.activeSession, permalink: sessionPermalink(state.activeSession) };
-  return waypointDashboard(state, { guideUrls: { pcb: absolute('/guides/pcb-guide'), chassis: absolute('/guides/chassis-guide'), software: absolute('/guides/ros2-package-guide') } });
+  return waypointDashboard(state, { guideUrls: { pcb: absolute('/guides/pcb-guide'), chassis: absolute('/guides/chassis-guide'), software: absolute('/guides/ros2-package-guide'), all: config.guidesUrl }, npsUrl: config.npsUrl });
 }
 
 async function refreshSurface(slackId, viewId = '') {
@@ -197,6 +197,14 @@ async function showNotice(body, { title, text, buttons = [] }) {
 
 function guideFor(focus) {
   return focus === 'pcb' ? `${config.guidesUrl.replace(/\/guides\/first-steps\/?$/, '')}/guides/pcb-guide` : focus === 'chassis' ? `${config.guidesUrl.replace(/\/guides\/first-steps\/?$/, '')}/guides/chassis-guide` : `${config.guidesUrl.replace(/\/guides\/first-steps\/?$/, '')}/guides/ros2-package-guide`;
+}
+
+function participantGuideUrls() {
+  return { pcb: absolute('/guides/pcb-guide'), chassis: absolute('/guides/chassis-guide'), software: absolute('/guides/ros2-package-guide') };
+}
+
+function stageIsAvailable(state, focus) {
+  return ['pcb', 'chassis', 'software'].includes(focus) && Boolean(state.stageProgression?.available?.[focus]);
 }
 
 function sessionPermalink(session) {
@@ -270,12 +278,13 @@ async function handleAction(body) {
   if (actionId === 'wp_refresh_state') return refreshSurface(body.user.id, inModal(body) ? body.view.id : '');
   if (actionId === 'wp_open_start') {
     if (participantState.stage !== 'READY_TO_BUILD') return showNotice(body, { title: 'Finish setup first', text: 'finish your Waypoint setup before starting a public build session.' });
-    const defaultFocus = Number(field(project, 'PCB Seconds', 0)) > 0 ? (Number(field(project, 'Chassis Seconds', 0)) === 0 ? 'chassis' : Number(field(project, 'Hackatime Seconds', 0)) === 0 ? 'software' : 'pcb') : 'pcb';
-    return replaceModal(body, startSessionModal({ defaultFocus }));
+    const focus = participantState.stageProgression?.recommended || 'pcb';
+    return replaceModal(body, categoryStartModal(focus, { guideUrl: absolute(guideFor(focus)) }));
   }
   if (actionId.startsWith('wp_build_')) {
     const focus = actionId.slice('wp_build_'.length);
-    if (!['pcb', 'chassis', 'software'].includes(focus) || participantState.stage !== 'READY_TO_BUILD') return showNotice(body, { title: 'Finish setup first', text: 'finish Waypoint setup before starting a public build.' });
+    if (participantState.stage !== 'READY_TO_BUILD') return showNotice(body, { title: 'Finish setup first', text: 'finish Waypoint setup before starting a public build.' });
+    if (!stageIsAvailable(participantState, focus)) return showNotice(body, { title: 'Start with your PCB', text: 'Start a PCB build first, then come back to build your chassis or firmware.' });
     return replaceModal(body, categoryStartModal(focus, { guideUrl: absolute(guideFor(focus)) }));
   }
   if (actionId === 'wp_finish_session') return finishModalFor(body, actionValue || activeSession?.id);
@@ -320,6 +329,7 @@ async function handleAction(body) {
     return replaceModal(body, progressModal(latest, { refreshed: !time.error && !hardware.error, warning: time.error || hardware.error ? 'I could not refresh everything just now, so I am showing the last saved data.' : '', recent: await workHistory(latest.project), review: field(latest.project, 'Reviewer Feedback') || '' }));
   }
   if (actionId === 'wp_status') return replaceModal(body, progressModal(participantState, { recent: await workHistory(project), review: field(project, 'Reviewer Feedback') || '' }));
+  if (actionId === 'wp_open_submission') return replaceModal(body, submissionModal({ filloutUrl: config.filloutUrl, feedback: field(project, 'Reviewer Feedback'), status: field(project, 'Status'), guideUrls: participantGuideUrls() }));
   if (actionId === 'wp_account_menu') {
     const [operation, provider] = String(actionValue || '').split(':');
     if (!['auth', 'hackatime', 'lapse'].includes(provider)) return;
@@ -336,7 +346,7 @@ async function handleAction(body) {
   }
   if (actionId === 'wp_more') {
     if (actionValue === 'guides') return config.guidesUrl ? showNotice(body, { title: 'Build guides', text: 'The Waypoint guides have the current build requirements.', buttons: [linkAction('Open build guides', 'wp_open_guides', config.guidesUrl)] }) : undefined;
-    if (actionValue === 'submission') return replaceModal(body, submissionModal({ filloutUrl: config.filloutUrl, feedback: field(project, 'Reviewer Feedback'), status: field(project, 'Status') }));
+    if (actionValue === 'submission') return replaceModal(body, submissionModal({ filloutUrl: config.filloutUrl, feedback: field(project, 'Reviewer Feedback'), status: field(project, 'Status'), guideUrls: participantGuideUrls() }));
     if (actionValue === 'feedback') return config.npsUrl ? showNotice(body, { title: 'Feedback', text: 'Thanks for helping make Waypoint better.', buttons: [linkAction('Open feedback survey', 'wp_open_nps', config.npsUrl)] }) : showNotice(body, { title: 'Feedback', text: 'Ask a program team member for feedback or share it in the Waypoint channel.' });
     if (actionValue === 'help') return showNotice(body, { title: 'Need a hand?', text: 'Drop your question in your build thread or the Waypoint channel. Robots can be stubborn sometimes.' });
   }
@@ -420,6 +430,7 @@ async function handleView(body) {
     return store.withParticipantLock(body.user.id, async () => {
       const current = await getParticipantState(body.user.id);
       if (current.activeSession) throw new Error('You already have an active build session. Finish, recover, or cancel it first.');
+      if (!stageIsAvailable(current, focus)) throw new Error('Start a PCB build before starting chassis or firmware work.');
       const session = await store.startSession({ user, project: current.project, focus, goal, operationId: crypto.randomUUID() });
       try {
         await publishSession(session, user, current.project);

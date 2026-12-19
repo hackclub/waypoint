@@ -40,19 +40,21 @@ test('gives every button in an actions block a unique action id', () => {
 
 test('uses compact hours and minutes and exposes every redesigned participant screen as a preview', () => {
   assert.equal(duration(5400), '1h 30m');
-  for (const name of ['welcome', 'onboardingAuth', 'onboardingHackatime', 'onboardingLapse', 'onboardingRobot', 'missionNew', 'missionReturning', 'missionActive', 'startBuilding', 'publicActive', 'finishPcb', 'finishChassis', 'finishSoftware', 'missingLapse', 'completedPublic', 'progress', 'workHistory', 'settings', 'tracking', 'submission', 'underReview', 'changesRequested']) assert.ok(blockKitPreviews[name], `${name} preview`);
+  assert.equal(duration(0), '0h');
+  for (const name of ['newlyOnboarded', 'pcbStarted', 'pcbAndChassisStarted', 'pcbAndFirmwareStarted', 'allStagesStarted', 'activeSession', 'startPcb', 'startChassis', 'firmwareBuildForm', 'progressNoWork', 'progressNoLinkedProjects', 'progress', 'submissionPreparation', 'submissionUnavailable', 'submissionUnderReview', 'submissionChangesRequested']) assert.ok(blockKitPreviews[name], `${name} preview`);
 });
 
-test('start building uses visible radio choices and Mission Control has no counters or milestones', () => {
-  const focus = startSessionModal().blocks.find((block) => block.block_id === 'focus').element;
-  assert.equal(focus.type, 'radio_buttons');
-  assert.equal(focus.options.length, 3);
-  assert.deepEqual(focus.initial_option, focus.options.find((option) => option.value === 'pcb'));
-  const blocks = missionControlModal({ user: { fields: { Name: 'Alex' } }, project: { fields: { 'Project Name': 'Testbot' } } }).blocks;
+test('dashboard conveys progressive availability without milestones or a category picker', () => {
+  const form = startSessionModal();
+  assert.equal(form.blocks.some((block) => block.block_id === 'focus'), false);
+  const blocks = missionControlModal({ user: { fields: { Name: 'Alex' } }, project: { fields: { 'Project Name': 'Testbot' } }, stageProgression: { started: {}, available: { pcb: true, chassis: false, software: false }, recommended: 'pcb' } }).blocks;
   const text = JSON.stringify(blocks);
   assert.equal(text.includes('completed scraps'), false);
   assert.equal(text.includes('PCB Status'), false);
-  assert.equal(text.includes('last successful sync'), false);
+  assert.equal(text.includes('comes first because'), false);
+  assert.ok(text.includes('Start PCB'));
+  assert.equal(text.includes('Start Chassis'), false);
+  assert.ok(text.includes('03 Firmware'));
 });
 
 test('Hackatime linking uses Slack external selection rather than free text', () => {
@@ -62,8 +64,9 @@ test('Hackatime linking uses Slack external selection rather than free text', ()
 });
 
 test('dashboard categories open a category-specific goal form without a second selection', () => {
-  const dashboard = waypointDashboard({ user: { fields: { Name: 'Alex' } }, project: { fields: { 'Project Name': 'Testbot' } } });
+  const dashboard = waypointDashboard({ user: { fields: { Name: 'Alex' } }, project: { fields: { 'Project Name': 'Testbot' } }, stageProgression: { started: { pcb: true }, available: { pcb: true, chassis: true, software: true }, recommended: 'chassis' } });
   assert.ok(JSON.stringify(dashboard.blocks).includes('wp_build_pcb'));
+  assert.ok(JSON.stringify(dashboard.blocks).includes('Start Chassis'));
   const view = categoryStartModal('pcb');
   assert.equal(view.blocks.some((block) => block.block_id === 'focus'), false);
   assert.equal(JSON.parse(view.private_metadata).fixedFocus, 'pcb');

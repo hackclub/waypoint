@@ -170,7 +170,7 @@ export const onboardingCopy = {
     heading: "we're ready to build!!",
     body:
       "your accounts are connected and your robot is ready to go!",
-    button: 'Open Mission Control'
+    button: 'Open Your Waypoint'
   }
 };
 
