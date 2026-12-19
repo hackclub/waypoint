@@ -19,7 +19,8 @@ test('requires a private Lapse selection to finish PCB or chassis work', () => {
   });
   const lapse = view.blocks.find((block) => block.block_id === 'lapse');
   assert.equal(lapse.optional, undefined);
-  assert.equal(lapse.element.type, 'external_select');
+  assert.equal(lapse.element.type, 'static_select');
+  assert.equal(lapse.element.options[0].value, 'lapse-1');
   assert.equal(JSON.parse(view.private_metadata).sessionId, 'recSession');
 });
 

@@ -296,8 +296,14 @@ async function finishModalFor(body, sessionId) {
   const session = await store.getSession(sessionId || state.activeSession?.id);
   if (!session || !(field(session, 'Participant', []) || []).includes(state.user?.id)) return showNotice(body, { title: 'That is not your session', text: "that's someone else's build session, frenn! only they can close it." });
   const focus = String(field(session, 'Focus')).toLowerCase();
-  if (['pcb', 'chassis'].includes(focus)) await lapsePickerData(state.user, { fresh: true });
-  return replaceModal(body, sessionModal({ session, prompt: sessionCompletionPrompt() }));
+  let lapseTimelapses;
+  if (['pcb', 'chassis'].includes(focus)) {
+    const { timelapses, claimed } = await lapsePickerData(state.user, { fresh: true });
+    lapseTimelapses = timelapses
+      .filter((timelapse) => store.canAttachLapseTimelapse(timelapse) && !claimed.has(String(timelapse.id)))
+      .sort((a, b) => store.lapseCreatedAtMs(b.createdAt) - store.lapseCreatedAtMs(a.createdAt));
+  }
+  return replaceModal(body, sessionModal({ session, prompt: sessionCompletionPrompt(), lapseTimelapses }));
 }
 
 async function openConnectLink(body, kind) {
