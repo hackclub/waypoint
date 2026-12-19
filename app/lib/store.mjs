@@ -141,13 +141,40 @@ export function configuredHackatimeProjects(project) {
   } catch { return raw.split(',').map((name) => name.trim()).filter(Boolean); }
 }
 
+// Provider responses have changed shape over time. Keep the compatibility
+// boundary here so Slack's external selects and normal provider syncs consume
+// one stable representation.
+export function normalizeHackatimeProjects(body) {
+  const source = Array.isArray(body?.projects)
+    ? body.projects
+    : Array.isArray(body?.data?.projects)
+      ? body.data.projects
+      : Array.isArray(body?.data)
+        ? body.data
+        : [];
+  const byName = new Map();
+  for (const project of source) {
+    const name = typeof project === 'string' ? project : String(project?.name || project?.project || '').trim();
+    if (!name) continue;
+    byName.set(name, typeof project === 'string' ? { name } : { ...project, name });
+  }
+  return [...byName.values()].sort((a, b) => Date.parse(b.most_recent_heartbeat || b.last_heartbeat_at || 0) - Date.parse(a.most_recent_heartbeat || a.last_heartbeat_at || 0));
+}
+
+export function lapsePage(body) {
+  if (!body || typeof body !== 'object') throw new Error('Lapse returned an invalid response.');
+  if (body.ok === false || body.success === false) throw new Error(`Lapse: ${body.message || body.error || 'request failed'}`);
+  const data = body.data && typeof body.data === 'object' ? body.data : body;
+  const timelapses = Array.isArray(data.timelapses) ? data.timelapses : [];
+  return { timelapses, nextCursor: data.nextCursor || data.next_cursor || '' };
+}
+
 export async function hackatimeProjectsForUser(user) {
   const token = decryptSecret(config.appSecret, field(user, 'Hackatime Token'));
   if (!token) throw new Error('Hackatime is not connected.');
   const response = await fetch('https://hackatime.hackclub.com/api/v1/authenticated/projects?include_archived=true', { headers: { Authorization: `Bearer ${token}` } });
   if (!response.ok) throw new Error(`Hackatime ${response.status}`);
-  const body = await response.json();
-  return Array.isArray(body.projects) ? body.projects.slice().sort((a, b) => Date.parse(b.most_recent_heartbeat || 0) - Date.parse(a.most_recent_heartbeat || 0)) : [];
+  return normalizeHackatimeProjects(await response.json());
 }
 
 export async function startSession({ user, project, focus, goal, operationId }) {
@@ -223,6 +250,7 @@ export async function lapseTimelapsesForUser(user) {
   const token = decryptSecret(config.appSecret, field(user, 'Lapse Token'));
   if (!token) throw new Error('Lapse is not connected.');
   const timelapses = [];
+  const seenCursors = new Set();
   let cursor = '';
   do {
     const url = new URL(`${config.lapse.apiUrl}/timelapse/myPublishedTimelapses`);
@@ -230,12 +258,13 @@ export async function lapseTimelapsesForUser(user) {
     if (cursor) url.searchParams.set('cursor', cursor);
     const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
     if (!response.ok) throw new Error(`Lapse ${response.status}: ${(await response.text()).slice(0, 300)}`);
-    const body = await response.json();
-    if (!body.ok) throw new Error(`Lapse: ${body.message || body.error || 'request failed'}`);
-    timelapses.push(...(body.data?.timelapses || []));
-    cursor = body.data?.nextCursor || '';
+    const page = lapsePage(await response.json());
+    timelapses.push(...page.timelapses);
+    cursor = page.nextCursor;
+    if (cursor && seenCursors.has(cursor)) throw new Error('Lapse returned a repeated pagination cursor.');
+    if (cursor) seenCursors.add(cursor);
   } while (cursor);
-  return timelapses;
+  return [...new Map(timelapses.filter((item) => item?.id).map((item) => [item.id, item])).values()];
 }
 
 export async function hardwareTotals(projectId) {

@@ -214,13 +214,29 @@ function sessionPermalink(session) {
 }
 
 async function publishSession(session, user, project) {
-  if (!config.slack.communityChannelId) throw new Error('SLACK_COMMUNITY_CHANNEL_ID is not configured. Ask an administrator to set the main Waypoint community channel.');
+  const primaryChannel = config.slack.communityChannelId;
+  const fallbackChannel = config.slack.fallbackCommunityChannel;
+  if (!primaryChannel && !fallbackChannel) throw new Error('No Waypoint community channel is configured. Ask an administrator to set SLACK_COMMUNITY_CHANNEL_ID.');
   const focus = field(session, 'Focus');
-  const posted = await slack('chat.postMessage', {
-    channel: config.slack.communityChannelId,
+  const message = {
     text: `${field(project, 'Project Name')} ${focus} build session`,
     blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(project, 'Project Name'), focus, goal: field(session, 'Goal'), guideUrl: guideFor(focus), lapseUrl: ['pcb', 'chassis'].includes(focus) ? config.lapseUrl : '', sessionId: session.id }),
-  });
+  };
+  let posted;
+  try {
+    posted = await slack('chat.postMessage', { channel: primaryChannel || fallbackChannel, ...message });
+  } catch (primaryError) {
+    // Only Slack's explicit API error is safe to retry in another channel. A
+    // timeout or other transport error may have created the original post.
+    const definiteSlackFailure = String(primaryError?.message || '').startsWith('Slack chat.postMessage:');
+    if (!primaryChannel || !fallbackChannel || primaryChannel === fallbackChannel || !definiteSlackFailure) throw primaryError;
+    console.warn('Main Waypoint channel rejected a session post; trying fallback channel.', { sessionId: session.id, primaryChannel, fallbackChannel, reason: primaryError.message });
+    try {
+      posted = await slack('chat.postMessage', { channel: fallbackChannel, ...message });
+    } catch (fallbackError) {
+      throw new Error(`Slack rejected the main and fallback Waypoint channels: ${primaryError.message}; ${fallbackError.message}`);
+    }
+  }
   return store.markSessionPublished(session.id, { channelId: posted.channel, messageTs: posted.ts });
 }
 

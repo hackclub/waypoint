@@ -21,6 +21,9 @@ export const config = {
     signingSecret: optional('SLACK_SIGNING_SECRET'),
     botToken: optional('SLACK_BOT_TOKEN'),
     communityChannelId: optional('SLACK_COMMUNITY_CHANNEL_ID'),
+    // chat.postMessage accepts a public channel name, so this works without
+    // broad conversation-list scopes. Set an ID instead when available.
+    fallbackCommunityChannel: optional('SLACK_FALLBACK_COMMUNITY_CHANNEL', 'waypoint-bts-bts'),
     allowedChannelIds: new Set(optional('SLACK_ALLOWED_CHANNEL_IDS').split(',').map((id) => id.trim()).filter(Boolean)),
   },
   airtable: {
