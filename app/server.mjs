@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { config, integrationStatus } from './config.mjs';
 import { sessionCompletionPrompt } from './lib/copy.mjs';
 import { readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
-import { adminPage } from './lib/html.mjs';
+import { adminPage, escapeHtml } from './lib/html.mjs';
 import { button, cancelConfirmModal, isWaypointChannel, linkAction, loadingModal, missionControlModal, milestonesModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, robotModal, scrapSavedModal, scrapsModal, selected, sessionModal, sessionStartedModal, settingsModal, slack, startSessionModal, trackingModal, value } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
@@ -565,8 +565,19 @@ async function handler(request, response) {
         csrf: adminCsrf(admin.userId),
         tab: url.searchParams.get('tab'),
         selectedProject: url.searchParams.get('project'),
+        selectedParticipant: url.searchParams.get('participant'),
+        selectedSession: url.searchParams.get('session'),
         integrations: integrationStatus(),
       }), { 'Content-Type': 'text/html; charset=utf-8' });
+    }
+    if (request.method === 'GET' && /^\/admin\/participants\/[^/]+\/preview$/.test(url.pathname)) {
+      const admin = adminUser(request);
+      if (!admin) return send(response, 302, '', { Location: '/auth/login' });
+      const user = await store.getUser(decodeURIComponent(url.pathname.split('/')[3]));
+      if (!user || String(field(user, 'Slack ID')).startsWith('admin:')) return send(response, 404, 'Participant not found');
+      const state = await getParticipantState(field(user, 'Slack ID'));
+      const view = ['READY_TO_BUILD', 'ACTIVE_SESSION'].includes(state.stage) ? missionControlModal(state, { guidesUrl: config.guidesUrl, npsUrl: config.npsUrl }) : onboardingModal(state, { guidesUrl: config.guidesUrl });
+      return send(response, 200, `<!doctype html><title>ROSie preview</title><pre>${escapeHtml(JSON.stringify(view, null, 2))}</pre>`, { 'Content-Type': 'text/html; charset=utf-8' });
     }
     if (request.method === 'POST' && /^\/admin\/projects\/[^/]+\/review$/.test(url.pathname)) {
       const admin = adminUser(request);
@@ -576,7 +587,8 @@ async function handler(request, response) {
       const projectId = decodeURIComponent(url.pathname.split('/')[3]);
       await store.reviewProject(projectId, { approvedSeconds: Number(body.approvedHours) * 3600, feedback: body.feedback, status: body.status, reviewerJustification: body.justification });
       if (body.status === 'Approved') await store.ensureFulfillment(projectId);
-      return send(response, 302, '', { Location: '/admin' });
+      await store.recordEvent({ type: 'admin_review_saved', slackId: `admin:${admin.userId}`, projectId, metadata: { status: body.status, approvedSeconds: Number(body.approvedHours) * 3600 } });
+      return send(response, 302, '', { Location: '/admin?tab=review' });
     }
     if (request.method === 'POST' && /^\/admin\/fulfillments\/[^/]+$/.test(url.pathname)) {
       const admin = adminUser(request);
@@ -584,7 +596,60 @@ async function handler(request, response) {
       const csrf = readSignedToken(config.appSecret, body.csrf);
       if (!admin || !csrf || csrf.type !== 'csrf' || csrf.userId !== admin.userId) return send(response, 403, 'Forbidden');
       await store.updateFulfillment(decodeURIComponent(url.pathname.split('/')[3]), body);
-      return send(response, 302, '', { Location: '/admin' });
+      await store.recordEvent({ type: 'admin_fulfillment_updated', slackId: `admin:${admin.userId}`, metadata: { fulfillmentId: decodeURIComponent(url.pathname.split('/')[3]) } });
+      return send(response, 302, '', { Location: '/admin?tab=fulfillment' });
+    }
+    if (request.method === 'POST' && /^\/admin\/participants\/[^/]+\/action$/.test(url.pathname)) {
+      const admin = adminUser(request); const body = form(await rawBody(request)); const csrf = readSignedToken(config.appSecret, body.csrf);
+      if (!admin || !csrf || csrf.type !== 'csrf' || csrf.userId !== admin.userId) return send(response, 403, 'Forbidden');
+      const userId = decodeURIComponent(url.pathname.split('/')[3]);
+      if (body.action === 'pause') await store.adminUpdateParticipant(userId, { programStatus: 'Paused by administrator' });
+      else if (body.action === 'restore') await store.adminUpdateParticipant(userId, { programStatus: '' });
+      else if (body.action === 'reset_hackatime') await store.disconnectProvider(userId, 'hackatime');
+      else if (body.action === 'reset_lapse') await store.disconnectProvider(userId, 'lapse');
+      else if (body.action === 'note') await store.adminUpdateParticipant(userId, { note: body.note || '' });
+      else return send(response, 400, 'Unknown participant action');
+      const target = await store.getUser(userId);
+      await store.recordEvent({ type: `admin_participant_${body.action}`, slackId: `admin:${admin.userId}`, metadata: { participantSlackId: field(target, 'Slack ID') } });
+      return send(response, 302, '', { Location: `/admin?tab=participants&participant=${encodeURIComponent(userId)}` });
+    }
+    if (request.method === 'POST' && /^\/admin\/projects\/[^/]+\/edit$/.test(url.pathname)) {
+      const admin = adminUser(request); const body = form(await rawBody(request)); const csrf = readSignedToken(config.appSecret, body.csrf);
+      if (!admin || !csrf || csrf.type !== 'csrf' || csrf.userId !== admin.userId) return send(response, 403, 'Forbidden');
+      const projectId = decodeURIComponent(url.pathname.split('/')[3]);
+      await store.adminUpdateProject(projectId, body);
+      await store.recordEvent({ type: 'admin_project_updated', slackId: `admin:${admin.userId}`, projectId, metadata: { fields: ['name', 'repoUrl', 'status', 'pcbStatus', 'chassisStatus', 'softwareStatus'] } });
+      return send(response, 302, '', { Location: `/admin?tab=projects&project=${encodeURIComponent(projectId)}` });
+    }
+    if (request.method === 'POST' && /^\/admin\/projects\/[^/]+\/(archive|refresh)$/.test(url.pathname)) {
+      const admin = adminUser(request); const body = form(await rawBody(request)); const csrf = readSignedToken(config.appSecret, body.csrf);
+      if (!admin || !csrf || csrf.type !== 'csrf' || csrf.userId !== admin.userId) return send(response, 403, 'Forbidden');
+      const [, projectId, action] = url.pathname.match(/^\/admin\/projects\/([^/]+)\/(archive|refresh)$/) || [];
+      const decoded = decodeURIComponent(projectId);
+      const result = action === 'archive' ? await store.adminUpdateProject(decoded, { archive: true }) : await store.adminRefreshProject(decoded);
+      await store.recordEvent({ type: `admin_project_${action}`, slackId: `admin:${admin.userId}`, projectId: decoded, metadata: action === 'refresh' ? result : {} });
+      return send(response, 302, '', { Location: `/admin?tab=projects&project=${encodeURIComponent(decoded)}` });
+    }
+    if (request.method === 'POST' && /^\/admin\/sessions\/[^/]+\/(edit|cancel|recover)$/.test(url.pathname)) {
+      const admin = adminUser(request); const body = form(await rawBody(request)); const csrf = readSignedToken(config.appSecret, body.csrf);
+      if (!admin || !csrf || csrf.type !== 'csrf' || csrf.userId !== admin.userId) return send(response, 403, 'Forbidden');
+      const [, sessionId, action] = url.pathname.match(/^\/admin\/sessions\/([^/]+)\/(edit|cancel|recover)$/) || [];
+      const decoded = decodeURIComponent(sessionId);
+      if (action === 'edit') {
+        const updated = await store.adminUpdateSession(decoded, body);
+        const project = await store.getProject(field(updated, 'Project', [])[0]); const participant = await store.getUser(field(updated, 'Participant', [])[0]);
+        if (project && participant) await store.syncHardwareTracking(project, participant);
+      } else if (action === 'cancel') {
+        const session = await store.getSession(decoded); const project = await store.getProject(field(session, 'Project', [])[0]); const participant = await store.getUser(field(session, 'Participant', [])[0]);
+        await store.adminCancelSession(decoded);
+        if (project && participant && field(session, 'Slack Channel ID') && field(session, 'Slack Message TS')) await slack('chat.update', { channel: field(session, 'Slack Channel ID'), ts: field(session, 'Slack Message TS'), text: 'Waypoint session cancelled', blocks: publicSessionBlocks({ slackId: field(participant, 'Slack ID'), robotName: field(project, 'Project Name'), focus: field(session, 'Focus'), goal: field(session, 'Goal'), sessionStatus: 'Cancelled', sessionId: session.id }) });
+      } else {
+        const session = await store.getSession(decoded); const project = await store.getProject(field(session, 'Project', [])[0]); const participant = await store.getUser(field(session, 'Participant', [])[0]);
+        if (String(field(session, 'Session Status')).toLowerCase() === 'publish failed') throw new Error('Slack delivery was uncertain; do not automatically create a possible duplicate post.');
+        await publishSession(session, participant, project);
+      }
+      await store.recordEvent({ type: `admin_session_${action}`, slackId: `admin:${admin.userId}`, projectId: field(await store.getSession(decoded), 'Project', [])[0], metadata: { sessionId: decoded } });
+      return send(response, 302, '', { Location: `/admin?tab=scraps&session=${encodeURIComponent(decoded)}` });
     }
     if (request.method === 'POST' && ['/slack/commands', '/slack/interactions', '/slack/events'].includes(url.pathname)) {
       const raw = await rawBody(request);

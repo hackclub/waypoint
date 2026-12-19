@@ -366,6 +366,60 @@ export async function updateFulfillment(fulfillmentId, { kit, pcbGrant, chassisP
   });
 }
 
+export async function adminUpdateParticipant(userId, { programStatus, onboardingStage, note } = {}) {
+  const user = await getUser(userId);
+  if (!user || String(field(user, 'Slack ID')).startsWith('admin:')) throw new Error('Participant not found.');
+  const updated = await updateRecord(table('users'), userId, {
+    ...(programStatus !== undefined && { 'Program Status': programStatus }),
+    ...(onboardingStage !== undefined && { 'Onboarding Stage': onboardingStage, 'Last Onboarding Activity At': now() }),
+    ...(note !== undefined && { 'Administrative Notes': note }),
+  });
+  return updated;
+}
+
+export async function adminUpdateProject(projectId, { name, repoUrl, status, pcbStatus, chassisStatus, softwareStatus, archive = false } = {}) {
+  const project = await getProject(projectId);
+  if (!project) throw new Error('Project not found.');
+  return updateRecord(table('projects'), projectId, {
+    ...(name !== undefined && { 'Project Name': name }),
+    ...(repoUrl !== undefined && { 'Repo URL': repoUrl }),
+    ...(status !== undefined && { Status: status }),
+    ...(pcbStatus !== undefined && { 'PCB Status': pcbStatus }),
+    ...(chassisStatus !== undefined && { 'Chassis Status': chassisStatus }),
+    ...(softwareStatus !== undefined && { 'Software Status': softwareStatus }),
+    ...(archive && { Status: 'Archived', 'Archived At': now() }),
+  });
+}
+
+export async function adminCancelSession(sessionId) {
+  const session = await getSession(sessionId);
+  if (!session) throw new Error('Session not found.');
+  const state = String(field(session, 'Session Status')).toLowerCase();
+  if (['completed', 'cancelled'].includes(state)) throw new Error('That session is already closed.');
+  return cancelSession(sessionId);
+}
+
+export async function adminUpdateSession(sessionId, { focus, progress, evidenceState } = {}) {
+  const session = await getSession(sessionId);
+  if (!session) throw new Error('Session not found.');
+  return updateRecord(table('sessions'), sessionId, {
+    ...(focus !== undefined && { Focus: focus }),
+    ...(progress !== undefined && { Progress: progress }),
+    ...(evidenceState !== undefined && { 'Evidence Review State': evidenceState }),
+  });
+}
+
+export async function adminRefreshProject(projectId) {
+  const project = await getProject(projectId);
+  if (!project) throw new Error('Project not found.');
+  const userId = field(project, 'Participant', [])[0];
+  const user = userId ? await getUser(userId) : null;
+  if (!user) throw new Error('The project has no participant.');
+  const hardware = await syncHardwareTracking(project, user);
+  const software = await syncProjectTime(await getProject(projectId), user).catch((error) => ({ synced: false, error: error.message }));
+  return { hardware, software };
+}
+
 export async function reminderCandidates() {
   const [users, projects, sessions, events] = await Promise.all([
     listRecords(table('users'), { maxRecords: 100 }),
