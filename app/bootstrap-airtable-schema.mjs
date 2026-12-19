@@ -75,7 +75,11 @@ for (const definition of schema) {
   }
   const existing = new Map(actual.fields.map((candidate) => [candidate.name, candidate]));
   for (const name of [definition.primary, ...definition.fields]) {
-    if (existing.has(name)) continue;
+    const currentField = existing.get(name);
+    if (currentField) {
+      if (numberFields.has(name) && currentField.type !== 'number') errors.push(`${definition.name}.${name} is ${currentField.type}; it must be a writable number field. Convert it in Airtable's field editor before continuing.`);
+      continue;
+    }
     print(`${apply ? 'Creating' : 'Would create'} field: ${definition.name}.${name}`);
     if (apply) await request(`/tables/${encodeURIComponent(actual.id)}/fields`, { method: 'POST', body: JSON.stringify(field(name)) });
   }

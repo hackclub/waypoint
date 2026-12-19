@@ -24,7 +24,7 @@ for (const [tableName, fields] of Object.entries(expected)) {
   for (const name of fields) {
     const actualField = table.fields.find((candidate) => candidate.name === name);
     if (!actualField) missing.push(`${tableName}.${name}`);
-    else if (numberFields.has(name) && !['number', 'singleLineText'].includes(actualField.type)) missing.push(`${tableName}.${name} must be a number field (or legacy single-line text)`);
+    else if (numberFields.has(name) && actualField.type !== 'number') missing.push(`${tableName}.${name} must be a writable number field; found ${actualField.type}`);
   }
 }
 if (missing.length) {

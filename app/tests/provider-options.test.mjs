@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { legacyTextNumericFields } from '../lib/airtable.mjs';
-import { canAttachLapseTimelapse, hackatimeProjectSeconds, lapseEvidenceUrl, lapsePage, normalizeHackatimeProjects } from '../lib/store.mjs';
+import { canAttachLapseTimelapse, hackatimeProjectSeconds, lapseCreatedAtMs, lapseEvidenceUrl, lapsePage, normalizeHackatimeProjects } from '../lib/store.mjs';
 
 test('normalizes current and legacy Hackatime project responses for Slack search', () => {
   const projects = normalizeHackatimeProjects({ data: { projects: [
@@ -27,6 +26,14 @@ test('accepts the current Lapse success envelope and the legacy response shape',
   assert.deepEqual(lapsePage({ success: true, data: { timelapses: [{ id: 'one' }], nextCursor: 'two' } }), { timelapses: [{ id: 'one' }], nextCursor: 'two' });
   assert.deepEqual(lapsePage({ ok: true, data: { timelapses: [{ id: 'one' }], nextCursor: null } }), { timelapses: [{ id: 'one' }], nextCursor: '' });
   assert.throws(() => lapsePage({ success: false, message: 'expired token' }), /expired token/);
+  assert.throws(() => lapsePage({ ok: true, data: { recordings: [] } }), /expected a timelapses array/);
+  assert.throws(() => lapsePage({ ok: true, data: { timelapses: [], nextCursor: 123 } }), /invalid nextCursor/);
+});
+
+test('sorts Lapse numeric createdAt values as timestamps', () => {
+  assert.equal(lapseCreatedAtMs(1_765_000_000_000), 1_765_000_000_000);
+  assert.equal(lapseCreatedAtMs('1765000000000'), 1_765_000_000_000);
+  assert.equal(lapseCreatedAtMs('2026-12-19T00:00:00.000Z'), Date.parse('2026-12-19T00:00:00.000Z'));
 });
 
 test('allows published Lapse evidence while its video is still processing', () => {
@@ -35,10 +42,4 @@ test('allows published Lapse evidence while its video is still processing', () =
   assert.match(lapseEvidenceUrl(processing), /\/timelapse\/lapse-1$/);
   assert.equal(canAttachLapseTimelapse({ id: 'failed', visibility: 'FAILED_PROCESSING' }), false);
   assert.equal(canAttachLapseTimelapse({ id: 'blocked', visibility: 'PUBLIC', blocker: 'held' }), false);
-});
-
-test('keeps older text-based tracking columns writable without changing new number fields', () => {
-  assert.deepEqual(legacyTextNumericFields({ 'Tracked Seconds': 3_600, 'Hackatime Seconds': 1_200, Name: 'Testbot' }, new Set(['Tracked Seconds'])), {
-    'Tracked Seconds': '3600', 'Hackatime Seconds': 1_200, Name: 'Testbot',
-  });
 });

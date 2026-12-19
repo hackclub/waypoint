@@ -22,6 +22,36 @@ const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const openParticipantViews = new Map();
 const rememberParticipantView = (slackId, viewId) => { if (slackId && viewId) openParticipantViews.set(slackId, { viewId, expiresAt: Date.now() + 15 * 60_000 }); };
 const participantStateCache = new Map();
+// A completion modal can make several external-select requests while someone
+// types. Fetch the participant's Lapse library and existing claims once, then
+// serve those searches from a very short-lived cache.
+const lapsePickerCache = new Map();
+const lapsePickerCacheTtlMs = 60_000;
+async function lapsePickerData(user, { fresh = false } = {}) {
+  if (!user?.id) return { timelapses: [], claimed: new Set() };
+  const cached = lapsePickerCache.get(user.id);
+  if (!fresh && cached?.expiresAt > Date.now()) return cached.promise;
+  const promise = Promise.all([
+    store.lapseTimelapsesForUser(user),
+    store.claimedLapseRecordingIds(),
+  ]).then(([timelapses, claimed]) => ({ timelapses, claimed }));
+  const entry = { promise, expiresAt: Date.now() + lapsePickerCacheTtlMs };
+  lapsePickerCache.set(user.id, entry);
+  try {
+    const value = await promise;
+    console.info('Lapse completion picker prefetched', {
+      userId: user.id,
+      recordingCount: value.timelapses.length,
+      attachableCount: value.timelapses.filter(store.canAttachLapseTimelapse).length,
+      claimedCount: value.claimed.size,
+    });
+    return value;
+  } catch (error) {
+    if (lapsePickerCache.get(user.id) === entry) lapsePickerCache.delete(user.id);
+    throw error;
+  }
+}
+function invalidateLapsePickerData(userId) { lapsePickerCache.delete(userId); }
 async function getCachedParticipantState(slackId, { fresh = false } = {}) {
   const cached = participantStateCache.get(slackId);
   if (!fresh && cached?.expiresAt > Date.now()) return cached.value;
@@ -265,9 +295,8 @@ async function finishModalFor(body, sessionId) {
   const state = await getParticipantState(body.user.id);
   const session = await store.getSession(sessionId || state.activeSession?.id);
   if (!session || !(field(session, 'Participant', []) || []).includes(state.user?.id)) return showNotice(body, { title: 'That is not your session', text: "that's someone else's build session, frenn! only they can close it." });
-  // Consume the Slack trigger first. Lapse recordings are provided through the
-  // external-select suggestion request, so a slow provider never expires this
-  // modal trigger and accounts with more than 100 recordings stay searchable.
+  const focus = String(field(session, 'Focus')).toLowerCase();
+  if (['pcb', 'chassis'].includes(focus)) await lapsePickerData(state.user, { fresh: true });
   return replaceModal(body, sessionModal({ session, prompt: sessionCompletionPrompt() }));
 }
 
@@ -540,15 +569,17 @@ async function handleView(body) {
     let lapseVisibility = '';
     if (['pcb', 'chassis'].includes(focus)) {
       const lapseId = selected(body.view.state, 'lapse');
-      const timelapse = (await store.lapseTimelapsesForUser(user)).find((candidate) => candidate.id === lapseId && store.canAttachLapseTimelapse(candidate));
+      const { timelapses, claimed } = await lapsePickerData(user);
+      const timelapse = timelapses.find((candidate) => candidate.id === lapseId && store.canAttachLapseTimelapse(candidate));
       if (!timelapse) throw new Error('Choose one of your available Lapse recordings before finishing this session.');
-      if (await store.lapseRecordingClaimed(timelapse.id)) throw new Error('That Lapse recording is already attached to another completed scrap. Choose a different recording.');
+      if (claimed.has(String(timelapse.id))) throw new Error('That Lapse recording is already attached to another completed scrap. Choose a different recording.');
       evidenceUrl = store.lapseEvidenceUrl(timelapse);
       lapseTimelapseId = timelapse.id;
       lapseDurationSeconds = Number(timelapse.duration || 0);
       lapseVisibility = String(timelapse.visibility || 'UNLISTED');
     }
     await store.finishSession({ sessionId: session.id, progress: value(body.view.state, 'progress', 'value'), evidenceUrl, lapseTimelapseId, lapseDurationSeconds, lapseVisibility });
+    if (lapseTimelapseId) invalidateLapsePickerData(user.id);
     const hardware = await store.syncHardwareTracking(project, user).catch((error) => ({ error: error.message }));
     const sync = await store.syncProjectTime(project, user).catch((error) => ({ error: error.message }));
     await store.syncLapseEvidence(project, user).catch((error) => ({ error: error.message }));
@@ -808,13 +839,12 @@ async function handler(request, response) {
             const participant = await getParticipantState(body.user.id);
             const query = String(body.value || '').toLowerCase();
             if (body.block_id === 'lapse') {
-              const all = participant.user ? await store.lapseTimelapsesForUser(participant.user) : [];
-              const claimed = await store.claimedLapseRecordingIds();
+              const { timelapses: all, claimed } = await lapsePickerData(participant.user);
               const options = [];
-              for (const item of all.filter((item) => store.canAttachLapseTimelapse(item) && String(item.name || '').toLowerCase().includes(query)).sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0))) {
+              for (const item of all.filter((item) => store.canAttachLapseTimelapse(item) && String(item.name || '').toLowerCase().includes(query)).sort((a, b) => store.lapseCreatedAtMs(b.createdAt) - store.lapseCreatedAtMs(a.createdAt))) {
                 if (claimed.has(String(item.id))) continue;
                 const processing = item.playbackUrl ? '' : ' · processing';
-                options.push({ text: { type: 'plain_text', text: `${item.name || 'Untitled Lapse'} · ${new Date(item.createdAt).toLocaleDateString()} · ${Math.round(Number(item.duration || 0) / 60)}m · ${String(item.visibility || 'UNLISTED').toLowerCase()}${processing}`.slice(0, 75), emoji: true }, value: item.id });
+                options.push({ text: { type: 'plain_text', text: `${item.name || 'Untitled Lapse'} · ${new Date(store.lapseCreatedAtMs(item.createdAt)).toLocaleDateString()} · ${Math.round(Number(item.duration || 0) / 60)}m · ${String(item.visibility || 'UNLISTED').toLowerCase()}${processing}`.slice(0, 75), emoji: true }, value: item.id });
                 if (options.length === 100) break;
               }
               if (!options.length) {

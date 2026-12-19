@@ -13,7 +13,27 @@ Create the following tables exactly (or provide their names via the `AIRTABLE_*_
 | `Waypoint Fulfillments` | Project, Kit, PCB Grant, Chassis Print, Shipping State, Tracking Number, Notes |
 | `Waypoint Events` | Type, Slack ID, Project, Occurred At, Metadata |
 
-For an empty base, you can bootstrap only these Waypoint-owned tables from the deployed container with `node app/bootstrap-airtable-schema.mjs --apply`. First run it without `--apply` to see its plan. It requires `schema.bases:read` and `schema.bases:write` in addition to record read/write; it never deletes or changes an existing field and never touches the official YSWS submission component or Unified DB tables. Then run `node scripts/check-airtable-schema.mjs` with the environment loaded. The checker uses Airtable's schema read endpoint and makes no changes. The service AES-GCM encrypts Hackatime and Lapse OAuth tokens before writing them to Airtable, using `WAYPOINT_APP_SECRET`; do not rotate that secret without a token re-connection plan. An Airtable base is the persistent store here, so this schema check is the deployment migration gate rather than a SQL migration. Old bases created by an earlier bootstrapper can retain text-formatted time columns: the service writes compatibly to those, but convert `Tracked Seconds`, `Eligible Seconds`, `Approved Seconds`, and `Lapse Timelapses` to Number fields when convenient.
+For an empty base, you can bootstrap only these Waypoint-owned tables from the deployed container with `node app/bootstrap-airtable-schema.mjs --apply`. First run it without `--apply` to see its plan. It requires `schema.bases:read` and `schema.bases:write` in addition to record read/write; it never deletes or changes an existing field and never touches the official YSWS submission component or Unified DB tables. Then run `node scripts/check-airtable-schema.mjs` with the environment loaded. The checker uses Airtable's schema read endpoint and makes no changes. The service AES-GCM encrypts Hackatime and Lapse OAuth tokens before writing them to Airtable, using `WAYPOINT_APP_SECRET`; do not rotate that secret without a token re-connection plan. An Airtable base is the persistent store here, so this schema check is the deployment migration gate rather than a SQL migration.
+
+## Correcting an existing tracking-field type
+
+The public Airtable metadata API cannot convert an existing field type. If the bootstrapper or checker reports a text, formula, lookup, or other non-number tracking field, correct it in the Airtable UI before deploying tracking writes:
+
+1. In **Waypoint Projects**, open each of `Hackatime Seconds`, `PCB Seconds`, `Chassis Seconds`, `Tracked Seconds`, `Eligible Seconds`, `Approved Seconds`, and `Lapse Timelapses`.
+2. In **Waypoint Sessions**, open `Lapse Duration Seconds`.
+3. For each field, choose **Edit field** → **Number**, set decimal places to `0`, and save. Do not create a replacement field, rename the existing field, or delete any records; converting the existing field preserves its field identity and dependent views, formulas, and automations.
+4. Confirm the existing values are numeric, then run `node scripts/check-airtable-schema.mjs`. It must pass before Waypoint resumes provider writes.
+
+If Airtable shows a dependency that prevents conversion, preserve the existing field and its dependencies, create a Number replacement in the UI, update those dependencies there, then rename only after confirming the exact Waypoint field name is on the Number field. Do not use the public metadata API to attempt the conversion.
+
+After the checker passes in the production container, use the participant's existing Waypoint user and project record IDs to verify real provider writes and their Airtable read-back without exposing OAuth tokens or recording URLs:
+
+```bash
+node scripts/diagnose-lapse.mjs --user-id <user-record-id>
+node scripts/verify-tracking.mjs --user-id <user-record-id> --project-id <project-record-id> --session-id <completed-hardware-session-record-id> --refresh
+```
+
+The first command directly calls the stored Lapse authorization and reports only HTTP statuses, response keys, counts, timestamp types, and aggregate durations. The second runs the normal idempotent tracking sync, then reports persisted value types for every tracking field. A missing `Approved Seconds` value is expected until a reviewer sets it; its Number type is enforced by the schema checker.
 
 Keep the official YSWS Project Submissions component and its linked Unified DB configuration untouched. Configure Fillout to write the final submission to that standard component. Reviewers verify the project there and use its existing automation to submit it to Unified YSWS.
 

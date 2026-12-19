@@ -172,8 +172,19 @@ export function lapsePage(body) {
   if (!body || typeof body !== 'object') throw new Error('Lapse returned an invalid response.');
   if (body.ok === false || body.success === false) throw new Error(`Lapse: ${body.message || body.error || 'request failed'}`);
   const data = body.data && typeof body.data === 'object' ? body.data : body;
-  const timelapses = Array.isArray(data.timelapses) ? data.timelapses : [];
-  return { timelapses, nextCursor: data.nextCursor || data.next_cursor || '' };
+  if (!Array.isArray(data.timelapses)) throw new Error('Lapse returned an unexpected response: expected a timelapses array.');
+  const nextCursor = data.nextCursor ?? data.next_cursor ?? '';
+  if (nextCursor !== '' && typeof nextCursor !== 'string') throw new Error('Lapse returned an unexpected response: invalid nextCursor.');
+  return { timelapses: data.timelapses, nextCursor };
+}
+
+// Lapse has returned both numeric timestamps and ISO strings over time. Keep
+// the sort deterministic without relying on Date.parse for numeric values.
+export function lapseCreatedAtMs(createdAt) {
+  if (typeof createdAt === 'number' && Number.isFinite(createdAt)) return createdAt;
+  if (typeof createdAt === 'string' && createdAt.trim() && Number.isFinite(Number(createdAt))) return Number(createdAt);
+  const parsed = Date.parse(String(createdAt || ''));
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 // Lapse creates the published record before its video is ready. It is still
@@ -286,7 +297,8 @@ export async function lapseTimelapsesForUser(user) {
     if (cursor && seenCursors.has(cursor)) throw new Error('Lapse returned a repeated pagination cursor.');
     if (cursor) seenCursors.add(cursor);
   } while (cursor);
-  return [...new Map(timelapses.filter((item) => item?.id).map((item) => [item.id, item])).values()];
+  return [...new Map(timelapses.filter((item) => item?.id).map((item) => [item.id, item])).values()]
+    .sort((a, b) => lapseCreatedAtMs(b.createdAt) - lapseCreatedAtMs(a.createdAt));
 }
 
 export async function hardwareTotals(projectId) {
