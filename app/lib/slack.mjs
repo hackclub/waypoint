@@ -10,11 +10,14 @@ export async function slack(method, body) {
     body: JSON.stringify(body),
   });
   const result = await response.json();
-  if (!result.ok) throw new Error(`Slack ${method}: ${result.error || response.status}`);
+  if (!result.ok) {
+    const details = result.response_metadata?.messages?.join('; ') || result.errors?.join('; ');
+    throw new Error(`Slack ${method}: ${result.error || response.status}${details ? ` (${details})` : ''}`);
+  }
   return result;
 }
 
-const button = (text, action_id, value = '') => ({ type: 'button', text: { type: 'plain_text', text }, action_id, value });
+const button = (text, action_id, value = undefined) => ({ type: 'button', text: { type: 'plain_text', text }, action_id, ...(value ? { value } : {}) });
 
 // Slash-command payloads include `channel_name`; interaction payloads provide a
 // channel object with `name`. Keep ROSie inside the program's dedicated channels
