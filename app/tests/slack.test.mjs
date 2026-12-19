@@ -47,10 +47,12 @@ test('start building uses visible radio choices and Mission Control has no count
   const focus = startSessionModal().blocks.find((block) => block.block_id === 'focus').element;
   assert.equal(focus.type, 'radio_buttons');
   assert.equal(focus.options.length, 3);
+  assert.deepEqual(focus.initial_option, focus.options.find((option) => option.value === 'pcb'));
   const blocks = missionControlModal({ user: { fields: { Name: 'Alex' } }, project: { fields: { 'Project Name': 'Testbot' } } }).blocks;
   const text = JSON.stringify(blocks);
   assert.equal(text.includes('completed scraps'), false);
   assert.equal(text.includes('PCB Status'), false);
+  assert.equal(text.includes('last successful sync'), false);
 });
 
 test('Hackatime linking uses Slack external selection rather than free text', () => {
