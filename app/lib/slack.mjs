@@ -72,9 +72,9 @@ function recommendation(project) {
   if (review.includes('changes')) return fields['Reviewer Feedback'] ? `*feedback from review*\n${escapeMrkdwn(fields['Reviewer Feedback'])}` : 'there are changes to make before review. keep building and ask if anything is unclear.';
   if (review.includes('review') || review.includes('submitted')) return 'your robot is with the reviewers right now. you can keep refining it if you spot something to improve.';
   if (Number(fields['Tracked Seconds'] || 0) === 0) return "start with the PCB so you've got something to build your chassis and code around.";
-  if (Number(fields['PCB Seconds'] || 0) === 0) return 'the PCB is a good next step — its dimensions, mounting points, and connectors guide the rest of the robot.';
-  if (Number(fields['Chassis Seconds'] || 0) === 0 && Number(fields['Hackatime Seconds'] || 0) === 0) return 'time to give those electronics a home — or teach them how to do things!';
-  return 'keep following the little questions your robot gives you. chassis and software can grow together now.';
+  if (Number(fields['PCB Seconds'] || 0) === 0) return 'the PCB is a good next step; its dimensions, mounting points, and connectors guide the rest of the robot.';
+  if (Number(fields['Chassis Seconds'] || 0) === 0 && Number(fields['Hackatime Seconds'] || 0) === 0) return 'time to give those electronics a home; or teach them how to do things!';
+  return 'keep following the little questions your robot gives you. chassis and firmware can grow together now.';
 }
 const cancelBuildConfirm = () => confirm({ title: 'Cancel this build?', text: "Your recorded Hackatime and Lapse work won't be deleted.", confirm: 'Cancel build', deny: 'Keep building' });
 
@@ -129,7 +129,7 @@ function legacyWaypointDashboard(state, { guideUrls = {} } = {}) {
     else blocks.push(section(`${emoji.explain} I couldn't find the public build thread, but your work is safe.`), actions([button('Restore build thread', 'wp_recover_session', active.id, 'primary'), button('Cancel session', 'wp_confirm_cancel', active.id, 'danger', cancelBuildConfirm())]));
   } else {
     blocks.push(context(['Choose the part of your robot you want to work on.']));
-    const categories = [['PCB', "Design your robot's electronics.", 'pcb', 'PCB guide'], ['Chassis', 'Give your electronics a home.', 'chassis', 'Chassis guide'], ['Software', 'Build the starter ROS 2 package.', 'software', 'ROS 2 guide']];
+    const categories = [['PCB', "Design your robot's electronics.", 'pcb', 'PCB guide'], ['Chassis', 'Give your electronics a home.', 'chassis', 'Chassis guide'], ['Firmware', 'Build the starter ROS 2 package.', 'software', 'ROS 2 guide']];
     for (const [name, body, focus, guideLabel] of categories) {
       const guide = guideUrls[focus];
       blocks.push(section(`*${name}*\n${body}${guide ? ` · <${guide}|${guideLabel}>` : ''}`, button(`Build ${name}`, `wp_build_${focus}`, undefined, focus === 'pcb' ? 'primary' : undefined)));
@@ -191,7 +191,7 @@ export function appHomeBlocks(state) {
   return blocks;
 }
 
-const workOptions = [['PCB design', 'Design the electronics for your robot.', 'pcb'], ['Chassis design', 'Build the structure around your PCB.', 'chassis'], ['Software', 'Bring your robot to life with ROS 2.', 'software']];
+const workOptions = [['PCB design', 'Design the electronics for your robot.', 'pcb'], ['Chassis design', 'Build the structure around your PCB.', 'chassis'], ['Firmware', 'Bring your robot to life with ROS 2.', 'software']];
 export function startSessionModal({ defaultFocus = 'pcb', goal = '' } = {}) {
   // Kept as a compatibility export for older callers. Participants never make
   // a redundant category selection here; the dashboard already made it.
@@ -202,7 +202,7 @@ function legacyCategoryStartModal(focus, { guideUrl = '' } = {}) {
   const details = {
     pcb: { title: 'PCB', entry: pickDialogue(dialogue.pcb), tracking: 'Record with Lapse, then attach the recording when you finish.', guide: 'PCB guide' },
     chassis: { title: 'Chassis', entry: pickDialogue(dialogue.chassis), tracking: 'Record with Lapse, then attach the recording when you finish.', guide: 'Chassis guide' },
-    software: { title: 'Software', entry: pickDialogue(dialogue.software), tracking: 'Keep Hackatime running while you code. Work outside this build session still counts.', guide: 'ROS 2 guide' },
+    software: { title: 'Firmware', entry: pickDialogue(dialogue.software), tracking: 'Keep Hackatime running while you code. Work outside this build session still counts.', guide: 'ROS 2 guide' },
   }[focus] || { title: 'Build', entry: pickDialogue(dialogue.pcb), tracking: '', guide: 'Build guide' };
   return modal({ callback_id: 'wp_start_session', title: `Build ${details.title}`, submit: 'Start building', metadata: { fixedFocus: focus }, blocks: [header(`Build ${details.title}`), section(withEmoji(details.entry)), input({ id: 'goal', label: "what's the plan?", hint: 'A short meaningful goal. Your goal and written completion update will be public.', element: { type: 'plain_text_input', action_id: 'value', max_length: 300 } }), context([details.tracking]), ...(guideUrl ? [actions([linkButton(details.guide, 'wp_open_guide', guideUrl)])] : [])] });
 }
@@ -230,6 +230,53 @@ export function sessionModal({ session, prompt, initial = {}, error = '', lapseT
   return modal({ callback_id: 'wp_session_finish', title: 'Finish building', submit: 'Save update', metadata: { sessionId: session.id, prompt }, blocks: [header('gimme the scraps!!'), section(`*${focusTitle(focus)}*\n*original goal:* ${escapeMrkdwn(session.fields.Goal || 'your saved build goal')}`), ...(error ? [section(`*ROSie got stuck*\n${escapeMrkdwn(error)}`)] : []), input({ id: 'progress', label: prompt.label, hint: `${prompt.hint} This written update will be public.`, element: { type: 'plain_text_input', action_id: 'value', multiline: true, initial_value: initial.progress || '', max_length: 1000 } }), ...evidence] });
 }
 
+// Completion belongs beside the work itself. The participant's normal Slack
+// reply is the public update; ROSie only owns this prompt and its later edit.
+export function threadCompletionBlocks({ focus, question, sessionId = '', hasUpdate = false, hasLapse = false, error = '' }) {
+  const hardware = ['pcb', 'chassis'].includes(String(focus).toLowerCase());
+  const blocks = [section(withEmoji(question))];
+  if (error) blocks.push(section(`*Couldn't finish saving yet*\n${escapeMrkdwn(error)}`));
+  if (hardware) {
+    const next = hasUpdate && !hasLapse
+      ? 'Your update is saved. Attach your private Lapse recording to finish this build.'
+      : hasLapse && !hasUpdate
+        ? 'Your Lapse recording is attached privately. Reply to this thread with your next update to finish this build.'
+        : 'Reply to this thread with your next update to finish this build. Attach your Lapse recording privately too; either can come first.';
+    blocks.push(context([next]));
+    if (!hasLapse) blocks.push(actions([button('Attach Lapse', 'wp_attach_lapse', sessionId, 'primary')]));
+  } else {
+    blocks.push(context(['Reply to this thread with your next update to finish this build. Your full linked Hackatime total will refresh after you reply.']));
+  }
+  return blocks;
+}
+
+export function threadLoadingBlocks(entry) {
+  return [section(withEmoji(entry))];
+}
+
+export function threadCompletionSavedBlocks({ focus, trackingError = '' }) {
+  const status = trackingError
+    ? 'your build update is saved. I could not refresh tracked hours just now; try Refresh hours later.'
+    : focus === 'software'
+      ? 'your build update is saved and your linked Hackatime total is refreshed.'
+      : 'your build update and private Lapse evidence are saved.';
+  return [section(`${emoji.completion} ${status}`)];
+}
+
+export function lapseAttachmentModal({ session, lapseTimelapses = [] }) {
+  const options = lapseTimelapses.slice(0, 100).map((item) => ({
+    text: plain(`${item.name || 'Untitled Lapse'} · ${Math.round(Number(item.duration || 0) / 60)}m · ${String(item.visibility || 'UNLISTED').toLowerCase()}`, 75),
+    value: item.id,
+  }));
+  return modal({
+    callback_id: 'wp_attach_lapse', title: 'Attach Lapse', submit: 'Attach recording', metadata: { sessionId: session.id },
+    blocks: [
+      input({ id: 'lapse', label: 'Lapse recording', hint: 'Private for review. It will not be posted in this thread.', element: { type: 'static_select', action_id: 'value', placeholder: plain('Choose your Lapse recording'), options: options.length ? options : [{ text: plain('No published Lapse recordings yet'), value: '__no_lapse_recording__' }] } }),
+      context(['Published public and unlisted recordings can be used while processing finishes.']),
+    ],
+  });
+}
+
 export function projectModal(project) {
   const fields = project?.fields || {}; const blocks = [input({ id: 'name', label: 'robot name', element: { type: 'plain_text_input', action_id: 'value', initial_value: fields['Project Name'] || '' } })];
   if (project) blocks.push(input({ id: 'repo', label: 'GitHub repository', hint: 'Optional. Add it whenever you have one.', optional: true, element: { type: 'url_text_input', action_id: 'value', placeholder: plain('https://github.com/you/your-robot'), ...(fields['Repo URL'] && { initial_value: fields['Repo URL'] }) } }));
@@ -237,7 +284,7 @@ export function projectModal(project) {
 }
 
 function legacyProgressModal(state, { refreshed = false, warning = '', recent = [], review = '' } = {}) {
-  const project = state.project?.fields || {}; const blocks = [header('your build progress'), fields([`*total tracked*\n${duration(project['Tracked Seconds'])}`, `*software*\n${duration(project['Hackatime Seconds'])}`, `*PCB*\n${duration(project['PCB Seconds'])}`, `*chassis*\n${duration(project['Chassis Seconds'])}`])];
+  const project = state.project?.fields || {}; const blocks = [header('your build progress'), fields([`*total tracked*\n${duration(project['Tracked Seconds'])}`, `*firmware*\n${duration(project['Hackatime Seconds'])}`, `*PCB*\n${duration(project['PCB Seconds'])}`, `*chassis*\n${duration(project['Chassis Seconds'])}`])];
   if (review) blocks.push(section(escapeMrkdwn(review)));
   if (recent.length) { blocks.push(divider(), header('recent work')); for (const row of recent.slice(0, 3)) { const data = row.fields || {}; blocks.push(section(`*${titleCase(data.Focus)}* · ${data['Finished At'] ? new Date(data['Finished At']).toLocaleDateString() : 'saved'}\n${escapeMrkdwn(data.Progress || data.Goal || 'build update saved')}`, row.permalink ? linkButton('Open thread', 'wp_open_session_thread', row.permalink) : undefined)); } }
   if (warning) blocks.push(section(escapeMrkdwn(warning))); if (refreshed) blocks.push(context(['saved tracking data refreshed']));
@@ -271,7 +318,7 @@ export function progressModal(state, { refreshed = false, warning = '', recent =
 
 export function workHistoryModal(rows, page = 0) {
   const size = 5; const items = rows.slice(page * size, page * size + size); const blocks = [header('work history')];
-  if (!items.length) blocks.push(section('no completed build updates yet — start wherever your robot needs you!'));
+  if (!items.length) blocks.push(section('no completed build updates yet; start wherever your robot needs you!'));
   for (const row of items) { const data = row.fields || {}; blocks.push(section(`*${titleCase(data.Focus)}* · ${data['Finished At'] ? new Date(data['Finished At']).toLocaleDateString() : 'saved'}\n${escapeMrkdwn(data.Progress || data.Goal || 'build update saved')}`, row.permalink ? linkButton('Open thread', 'wp_open_session_thread', row.permalink) : undefined), context([data['Evidence URL'] || data['Lapse Timelapse ID'] ? 'private evidence attached for review' : 'no private evidence attached'])); }
   const nav = []; if (page > 0) nav.push(button('Previous', 'wp_history_page', String(page - 1))); if ((page + 1) * size < rows.length) nav.push(button('Next', 'wp_history_page', String(page + 1))); nav.push(button('Back to progress', 'wp_status')); blocks.push(actions(nav));
   return modal({ callback_id: 'wp_work_history', title: 'Work history', blocks });
@@ -334,7 +381,7 @@ export function publicSessionBlocks({ slackId, robotName, focus, goal, sessionSt
   const completed = sessionStatus === 'Completed'; const cancelled = sessionStatus === 'Cancelled'; const heading = completed ? `<@${slackId}> finished a ${focusTitle(focus)} build!` : cancelled ? `<@${slackId}> cancelled this ${focusTitle(focus)} build.` : `<@${slackId}> is working on their ${focusTitle(focus)}!`;
   const blocks = [section(`*${heading}*\n*${escapeMrkdwn(robotName)}*\n${escapeMrkdwn(goal)}`)];
   if (!completed && !cancelled) blocks.push(actions([button('Finish building', 'wp_finish_session', sessionId, 'primary'), guideUrl && linkButton('Open relevant guide', 'wp_open_guide', guideUrl), ['pcb', 'chassis'].includes(String(focus).toLowerCase()) && lapseUrl && linkButton('Start recording', 'wp_open_lapse', lapseUrl), button('Cancel build', 'wp_confirm_cancel', sessionId, 'danger', cancelBuildConfirm())]));
-  else blocks.push(context([completed ? 'this build update is finished — it does not mark the whole component complete.' : 'the build was cancelled; recorded provider work remains safe.']));
+  else blocks.push(context([completed ? 'this build update is finished!' : 'the build was cancelled; recorded provider work remains safe.']));
   return blocks;
 }
 
@@ -346,7 +393,7 @@ const previewGuides = { pcb: 'https://example.com/pcb', chassis: 'https://exampl
 export const blockKitPreviews = {
   welcome: onboardingModal({ stage: 'NEW' }), onboardingAuth: onboardingModal({ stage: 'NEEDS_AUTH' }, { connectUrls: { auth: 'https://example.com/auth' } }), onboardingHackatime: onboardingModal({ stage: 'NEEDS_HACKATIME' }, { connectUrls: { hackatime: 'https://example.com/hackatime' } }), onboardingLapse: onboardingModal({ stage: 'NEEDS_LAPSE' }, { connectUrls: { lapse: 'https://example.com/lapse' } }), onboardingRobot: onboardingModal({ stage: 'NEEDS_PROJECT' }),
   missionNew: waypointDashboard(exampleState(), { guideUrls: { pcb: 'https://example.com/pcb', chassis: 'https://example.com/chassis', software: 'https://example.com/software' } }), missionReturning: waypointDashboard(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', 'Tracked Seconds': 7200, 'PCB Seconds': 1200 } } }), { guideUrls: { pcb: 'https://example.com/pcb', chassis: 'https://example.com/chassis', software: 'https://example.com/software' } }), missionActive: waypointDashboard(exampleState({ activeSession: exampleSession })), startBuilding: startSessionModal(), startPcb: categoryStartModal('pcb', { guideUrl: 'https://example.com/pcb' }), startChassis: categoryStartModal('chassis', { guideUrl: 'https://example.com/chassis' }), startSoftware: categoryStartModal('software', { guideUrl: 'https://example.com/software' }),
-  publicActive: { type: 'home', blocks: publicSessionBlocks({ slackId: 'U123', robotName: 'Little Explorer', focus: 'pcb', goal: 'Design the motor controller circuit.', sessionId: 'recSession', guideUrl: 'https://example.com/guide', lapseUrl: 'https://lapse.hackclub.com' }) }, finishPcb: sessionModal({ session: exampleSession, prompt: examplePrompt }), finishChassis: sessionModal({ session: { ...exampleSession, fields: { ...exampleSession.fields, Focus: 'chassis' } }, prompt: examplePrompt }), finishSoftware: sessionModal({ session: { ...exampleSession, fields: { ...exampleSession.fields, Focus: 'software' } }, prompt: examplePrompt }), missingLapse: noticeModal({ title: 'Add a Lapse recording', text: 'Finish and publish a Lapse recording, then open Finish building again.' }), completedPublic: { type: 'home', blocks: publicSessionBlocks({ slackId: 'U123', robotName: 'Little Explorer', focus: 'pcb', goal: 'Design the motor controller circuit.', sessionStatus: 'Completed', sessionId: 'recSession' }) },
+  publicActive: { type: 'home', blocks: publicSessionBlocks({ slackId: 'U123', robotName: 'Little Explorer', focus: 'pcb', goal: 'Design the motor controller circuit.', sessionId: 'recSession', guideUrl: 'https://example.com/guide', lapseUrl: 'https://lapse.hackclub.com' }) }, completionThreadPcb: { type: 'message', blocks: threadCompletionBlocks({ focus: 'pcb', sessionId: 'recSession', question: dialogue.completion[0] }) }, completionThreadFirmware: { type: 'message', blocks: threadCompletionBlocks({ focus: 'software', sessionId: 'recSession', question: dialogue.completion[1] }) }, completionThreadSaving: { type: 'message', blocks: threadLoadingBlocks(dialogue.saving[0]) }, completionThreadSaved: { type: 'message', blocks: threadCompletionSavedBlocks({ focus: 'pcb' }) }, attachLapse: lapseAttachmentModal({ session: exampleSession, lapseTimelapses: [{ id: 'lapse-1', name: 'motor driver', duration: 600, visibility: 'UNLISTED' }] }), completedPublic: { type: 'home', blocks: publicSessionBlocks({ slackId: 'U123', robotName: 'Little Explorer', focus: 'pcb', goal: 'Design the motor controller circuit.', sessionStatus: 'Completed', sessionId: 'recSession' }) },
   progress: progressModal(exampleState(), { recent: [{ ...exampleSession, fields: { ...exampleSession.fields, Progress: 'Finished the motor controller schematic.', 'Finished At': '2026-01-01T00:00:00Z' } }] }), workHistory: workHistoryModal([{ ...exampleSession, fields: { ...exampleSession.fields, Progress: 'Finished the motor controller schematic.', 'Finished At': '2026-01-01T00:00:00Z' } }]), settings: settingsModal(exampleState({ user: { fields: { 'Hack Club ID': '1', 'Hackatime Token': 'token', 'Lapse Token': 'token' } } })), tracking: trackingModal({ id: 'recProject', fields: { 'Hackatime Projects': '["robot-firmware"]' } }), submission: submissionModal({ filloutUrl: 'https://example.com/submit' }), underReview: missionControlModal(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', Status: 'Under review' } } })), changesRequested: missionControlModal(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', Status: 'Changes requested', 'Reviewer Feedback': 'Please include the ROS 2 package.' } } })),
   newlyOnboarded: waypointDashboard(exampleState({ stageProgression: stageState() }), { guideUrls: previewGuides }),
   pcbStarted: waypointDashboard(exampleState({ stageProgression: stageState({ pcb: true }, 'chassis') }), { guideUrls: previewGuides }),

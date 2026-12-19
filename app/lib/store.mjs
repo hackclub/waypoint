@@ -281,9 +281,37 @@ export async function finishSession({ sessionId, progress, evidenceUrl, lapseTim
     'Session Status': 'Completed',
     'Finished At': now(),
     Progress: progress,
+    'Completion State': 'Completed',
     'Evidence URL': evidenceUrl || '',
     ...(lapseTimelapseId && { 'Lapse Timelapse ID': lapseTimelapseId, 'Lapse Duration Seconds': lapseDurationSeconds, 'Lapse Visibility': lapseVisibility }),
   });
+}
+
+export async function updateCompletion(sessionId, fields) {
+  return updateRecord(table('sessions'), sessionId, fields);
+}
+
+export function completionReadiness(session) {
+  const focus = String(field(session, 'Focus')).toLowerCase();
+  const hasUpdate = Boolean(field(session, 'Completion Reply TS'));
+  const hasLapse = Boolean(field(session, 'Lapse Timelapse ID'));
+  if (!hasUpdate) return { ready: false, state: hasLapse ? 'Awaiting update' : isHardwareFocus(focus) ? 'Awaiting update and Lapse' : 'Awaiting update' };
+  if (isHardwareFocus(focus) && !hasLapse) return { ready: false, state: 'Awaiting Lapse' };
+  return { ready: true, state: 'Saving' };
+}
+
+export function acceptsCompletionReply(session, { slackId, ownerSlackId, channelId, threadTs }) {
+  const status = String(field(session, 'Session Status')).toLowerCase();
+  return ['active', 'publishing'].includes(status)
+    && Boolean(field(session, 'Completion Prompt TS'))
+    && !field(session, 'Completion Reply TS')
+    && String(ownerSlackId || '') === String(slackId || '')
+    && field(session, 'Slack Channel ID') === channelId
+    && field(session, 'Slack Message TS') === threadTs;
+}
+
+function isHardwareFocus(focus) {
+  return focus === 'pcb' || focus === 'chassis';
 }
 
 export async function cancelSession(sessionId) {
@@ -306,6 +334,16 @@ export async function openSessionsForUser(userId) {
 export async function sessionsForProject(projectId) {
   const records = await listRecords(table('sessions'), { maxRecords: 10_000 });
   return records.filter((session) => (field(session, 'Project', []) || []).includes(projectId));
+}
+
+// This exact Airtable lookup is the only database work done for a thread
+// message after its cheap Slack-event guards pass. We never retain unrelated
+// channel messages or scan conversation history.
+export async function completionSessionForThread(channelId, threadTs) {
+  if (!channelId || !threadTs) return null;
+  const filter = `AND(${stringFormula('Slack Channel ID', channelId)},${stringFormula('Slack Message TS', threadTs)})`;
+  const records = await listRecords(table('sessions'), { filter, maxRecords: 1 });
+  return records[0] || null;
 }
 
 export async function lapseRecordingClaimed(timelapseId) {

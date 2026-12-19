@@ -6,10 +6,10 @@ import { URL, URLSearchParams } from 'node:url';
 import crypto from 'node:crypto';
 
 import { config, integrationStatus } from './config.mjs';
-import { sessionCompletionPrompt } from './lib/copy.mjs';
+import { dialogue, pickDialogue } from './lib/copy.mjs';
 import { readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { adminPage, escapeHtml } from './lib/html.mjs';
-import { accountModal, appHomeBlocks, button, categoryStartModal, completionSavedModal, escapeMrkdwn, isWaypointChannel, linkAction, loadingModal, missionControlModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionModal, sessionStartedModal, settingsModal, slack, submissionModal, trackingModal, value, waypointDashboard, workHistoryModal } from './lib/slack.mjs';
+import { accountModal, appHomeBlocks, button, categoryStartModal, escapeMrkdwn, isWaypointChannel, lapseAttachmentModal, linkAction, loadingModal, missionControlModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionStartedModal, settingsModal, slack, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, value, waypointDashboard, workHistoryModal } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
 import { getParticipantState } from './lib/participant-state.mjs';
@@ -85,7 +85,7 @@ function participantErrorMessage(error) {
   if (message.includes('UNKNOWN_FIELD_NAME') && message.includes('"Goal"')) {
     return 'Waypoint setup is missing its session Goal field, so ROSie cannot start a public build yet. The program team needs to finish the Airtable setup.';
   }
-  return 'I could not save that just now. Your existing work is safe — try again, or open Your Waypoint to recover.';
+  return 'I could not save that just now. Your existing work is safe; try again.';
 }
 
 function viewErrors(body) {
@@ -94,17 +94,14 @@ function viewErrors(body) {
     const errors = {};
     const metadata = JSON.parse(body.view.private_metadata || '{}');
     const focus = metadata.fixedFocus || selected(body.view.state, 'focus');
-    if (!['pcb', 'chassis', 'software'].includes(focus)) errors.focus = 'Choose what you are building.';
+    if (!['pcb', 'chassis', 'software'].includes(focus)) errors.focus = 'Choose PCB, Chassis, or Firmware.';
     if (value(body.view.state, 'goal', 'value').trim().length < 4) errors.goal = 'Tell ROSie a short, meaningful plan.';
     return errors;
   }
-  if (callback === 'wp_session_finish') {
+  if (callback === 'wp_attach_lapse') {
     const errors = {};
-    if (!value(body.view.state, 'progress', 'value').trim()) errors.progress = 'Please leave a scrap for your build session.';
     const lapse = selected(body.view.state, 'lapse');
-    if (lapse === '' && body.view.blocks?.some((block) => block.block_id === 'lapse')) errors.lapse = 'Choose the Lapse recording for this hardware work.';
-    if (lapse === '__provider_unavailable__') errors.lapse = 'Lapse is unavailable right now. Reconnect it in Settings, then try again.';
-    if (lapse === '__no_lapse_recording__') errors.lapse = 'Finish and publish a Lapse recording, then search again.';
+    if (!lapse || lapse === '__no_lapse_recording__') errors.lapse = 'Choose a published Lapse recording.';
     return errors;
   }
   return {};
@@ -283,7 +280,7 @@ async function publishSession(session, user, project) {
       channel: posted.channel,
       thread_ts: posted.ts,
       text: 'Share photos and details as you work in this thread.',
-      blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `hey <@${field(user, 'Slack ID')}>! share photos and details as you work — i want to see this robot take shape :dozer-wave:` } }],
+      blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `hey <@${field(user, 'Slack ID')}>! share photos and details as you work! i want to see this robot take shape :dozer-wave:` } }],
     });
   } catch (error) {
     console.warn('Build session was posted but ROSie could not add its thread invitation.', { sessionId: session.id, channel: posted.channel, messageTs: posted.ts, error: error.message });
@@ -291,19 +288,143 @@ async function publishSession(session, user, project) {
   return store.markSessionPublished(session.id, { channelId: posted.channel, messageTs: posted.ts });
 }
 
-async function finishModalFor(body, sessionId) {
-  const state = await getParticipantState(body.user.id);
-  const session = await store.getSession(sessionId || state.activeSession?.id);
-  if (!session || !(field(session, 'Participant', []) || []).includes(state.user?.id)) return showNotice(body, { title: 'That is not your session', text: "that's someone else's build session, frenn! only they can close it." });
+const isHardware = (focus) => ['pcb', 'chassis'].includes(String(focus).toLowerCase());
+const completionQuestion = (session) => ({ emoji: ':rosie-think:', text: field(session, 'Completion Prompt') || pickDialogue(dialogue.completion).text });
+const activeSessionStatus = (session) => ['active', 'publishing'].includes(String(field(session, 'Session Status')).toLowerCase());
+
+async function completionContext(session) {
+  const userId = field(session, 'Participant', [])[0];
+  const projectId = field(session, 'Project', [])[0];
+  const [user, project] = await Promise.all([userId && store.getUser(userId), projectId && store.getProject(projectId)]);
+  return { user, project };
+}
+
+async function updateCompletionThread(session, blocks, text = 'Waypoint build completion') {
+  const channel = field(session, 'Slack Channel ID');
+  const ts = field(session, 'Slack Completion Message TS') || field(session, 'Completion Prompt TS');
+  if (!channel || !ts) return;
+  await slack('chat.update', { channel, ts, text, blocks });
+}
+
+async function renderCompletionWaiting(session, error = '') {
   const focus = String(field(session, 'Focus')).toLowerCase();
-  let lapseTimelapses;
-  if (['pcb', 'chassis'].includes(focus)) {
-    const { timelapses, claimed } = await lapsePickerData(state.user, { fresh: true });
-    lapseTimelapses = timelapses
-      .filter((timelapse) => store.canAttachLapseTimelapse(timelapse) && !claimed.has(String(timelapse.id)))
-      .sort((a, b) => store.lapseCreatedAtMs(b.createdAt) - store.lapseCreatedAtMs(a.createdAt));
+  return updateCompletionThread(session, threadCompletionBlocks({
+    focus,
+    sessionId: session.id,
+    question: completionQuestion(session),
+    hasUpdate: Boolean(field(session, 'Completion Reply TS')),
+    hasLapse: Boolean(field(session, 'Lapse Timelapse ID')),
+    error,
+  }), 'Reply in this thread to finish your Waypoint build.');
+}
+
+async function completeThreadSession(sessionId) {
+  let session = await store.getSession(sessionId);
+  if (!session || !activeSessionStatus(session)) return { completed: false, ignored: true };
+  const { user, project } = await completionContext(session);
+  if (!user || !project) throw new Error('This session no longer has its participant or robot project.');
+  const focus = String(field(session, 'Focus')).toLowerCase();
+  const readiness = store.completionReadiness(session);
+  if (!readiness.ready) {
+    await store.updateCompletion(session.id, { 'Completion State': readiness.state, 'Completion Error': '' });
+    session = await store.getSession(session.id);
+    await renderCompletionWaiting(session);
+    return { completed: false, waiting: true };
   }
-  return replaceModal(body, sessionModal({ session, prompt: sessionCompletionPrompt(), lapseTimelapses }));
+
+  await store.updateCompletion(session.id, { 'Completion State': 'Saving', 'Completion Error': '' });
+  session = await store.getSession(session.id);
+  await updateCompletionThread(session, threadLoadingBlocks(pickDialogue(dialogue.saving)), 'Saving your Waypoint build update…');
+  await store.finishSession({
+    sessionId: session.id,
+    progress: field(session, 'Progress'),
+    evidenceUrl: field(session, 'Evidence URL'),
+    lapseTimelapseId: field(session, 'Lapse Timelapse ID'),
+    lapseDurationSeconds: Number(field(session, 'Lapse Duration Seconds', 0)),
+    lapseVisibility: field(session, 'Lapse Visibility'),
+  });
+
+  const [hardware, tracking] = await Promise.all([
+    store.syncHardwareTracking(project, user).catch((error) => ({ error: error.message })),
+    store.syncProjectTime(project, user).catch((error) => ({ error: error.message })),
+  ]);
+  const lapse = await store.syncLapseEvidence(project, user).catch((error) => ({ error: error.message }));
+  const trackingError = tracking.error || hardware.error || lapse.error || '';
+  const finished = await store.getSession(session.id);
+  await slack('chat.update', {
+    channel: field(finished, 'Slack Channel ID'), ts: field(finished, 'Slack Message TS'), text: 'Waypoint session completed',
+    blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(project, 'Project Name'), focus, goal: field(finished, 'Goal'), sessionStatus: 'Completed', sessionId: finished.id }),
+  });
+  await updateCompletionThread(finished, threadCompletionSavedBlocks({ focus, trackingError }), 'Waypoint build saved');
+  await store.recordEvent({ type: 'session_logged', slackId: field(user, 'Slack ID'), projectId: project.id, metadata: { ...(trackingError && { trackingSyncError: trackingError }) } });
+  participantStateCache.delete(field(user, 'Slack ID'));
+  await publishHome(field(user, 'Slack ID')).catch((error) => console.error('Unable to refresh App Home after thread completion', error));
+  return { completed: true, trackingError };
+}
+
+async function beginThreadCompletion(body, requestedSessionId) {
+  const session = await store.getSession(requestedSessionId);
+  const { user } = session ? await completionContext(session) : {};
+  if (!session || !user || field(user, 'Slack ID') !== body.user.id || !activeSessionStatus(session)) {
+    return showNotice(body, { title: 'That is not your session', text: "only the owner can finish this build." });
+  }
+  return store.withParticipantLock(body.user.id, async () => {
+    const current = await store.getSession(session.id);
+    if (!activeSessionStatus(current)) return;
+    if (field(current, 'Completion Prompt TS')) return;
+    const focus = String(field(current, 'Focus')).toLowerCase();
+    const channel = field(current, 'Slack Channel ID');
+    const rootTs = field(current, 'Slack Message TS');
+    if (!channel || !rootTs) throw new Error('The public build thread is missing. Recover it before finishing this build.');
+    const loading = await slack('chat.postMessage', { channel, thread_ts: rootTs, text: 'Preparing your Waypoint build update…', blocks: threadLoadingBlocks(pickDialogue(dialogue.loadingRobot)) });
+    const question = completionQuestion(current);
+    await store.updateCompletion(current.id, {
+      'Completion State': 'Preparing', 'Completion Prompt': question.text, 'Completion Prompt TS': loading.ts,
+      'Slack Completion Message TS': loading.ts, 'Completion Error': '',
+    });
+    try {
+      if (isHardware(focus)) await lapsePickerData(user, { fresh: true });
+      const prepared = await store.getSession(current.id);
+      await store.updateCompletion(current.id, { 'Completion State': isHardware(focus) ? 'Awaiting update and Lapse' : 'Awaiting update' });
+      await renderCompletionWaiting(prepared);
+    } catch (error) {
+      const prepared = await store.getSession(current.id);
+      await store.updateCompletion(current.id, { 'Completion State': 'Awaiting update and Lapse', 'Completion Error': error.message });
+      await renderCompletionWaiting(prepared, 'I could not check Lapse yet. You can still write your update, then try Attach Lapse again.');
+    }
+  });
+}
+
+async function openLapseAttachment(body, requestedSessionId) {
+  const session = await store.getSession(requestedSessionId);
+  const { user } = session ? await completionContext(session) : {};
+  if (!session || !user || field(user, 'Slack ID') !== body.user.id || !activeSessionStatus(session) || !isHardware(field(session, 'Focus'))) return;
+  const opened = await openModal(body, loadingModal({ emoji: ':rosie-think:', text: "lemme find your Lapse recordings..." }));
+  try {
+    const { timelapses, claimed } = await lapsePickerData(user, { fresh: true });
+    const available = timelapses.filter((item) => store.canAttachLapseTimelapse(item) && !claimed.has(String(item.id)));
+    await slack('views.update', { view_id: opened.view.id, view: lapseAttachmentModal({ session, lapseTimelapses: available }) });
+  } catch (error) {
+    await slack('views.update', { view_id: opened.view.id, view: noticeModal({ title: 'Lapse is unavailable', text: 'I could not load your recordings just now. Reconnect Lapse in Settings if this keeps happening.' }) });
+  }
+}
+
+async function handleThreadMessage(event) {
+  // Ignore regular conversation immediately. We only inspect a session after a
+  // human replies in a Waypoint thread.
+  if (!event || event.subtype || event.bot_id || !event.user || !event.thread_ts || !String(event.text || '').trim()) return;
+  if (!isWaypointChannel({ id: event.channel }) && event.channel !== config.slack.fallbackCommunityChannel) return;
+  const session = await store.completionSessionForThread(event.channel, event.thread_ts);
+  if (!session || !activeSessionStatus(session) || !field(session, 'Completion Prompt TS')) return;
+  const { user } = await completionContext(session);
+  if (!user || !store.acceptsCompletionReply(session, { slackId: event.user, ownerSlackId: field(user, 'Slack ID'), channelId: event.channel, threadTs: event.thread_ts })) return;
+  await store.withParticipantLock(event.user, async () => {
+    const current = await store.getSession(session.id);
+    if (!activeSessionStatus(current) || field(current, 'Completion Reply TS')) return;
+    const readiness = store.completionReadiness({ ...current, fields: { ...current.fields, 'Completion Reply TS': event.ts } });
+    await store.updateCompletion(current.id, { Progress: String(event.text).trim().slice(0, 1000), 'Completion Reply TS': event.ts, 'Completion State': readiness.state, 'Completion Error': '' });
+    await completeThreadSession(current.id);
+  });
 }
 
 async function openConnectLink(body, kind) {
@@ -359,7 +480,8 @@ async function handleAction(body) {
     if (!stageIsAvailable(participantState, focus)) return showNotice(body, { title: 'Start with your PCB', text: 'Start a PCB build first, then come back to build your chassis or firmware.' });
     return replaceModal(body, categoryStartModal(focus, { guideUrl: absolute(guideFor(focus)) }));
   }
-  if (actionId === 'wp_finish_session') return finishModalFor(body, actionValue || activeSession?.id);
+  if (actionId === 'wp_finish_session') return beginThreadCompletion(body, actionValue || activeSession?.id);
+  if (actionId === 'wp_attach_lapse') return openLapseAttachment(body, actionValue || activeSession?.id);
   if (actionId === 'wp_recover_session') {
     const session = await store.getSession(action.value);
     if (!session || !(field(session, 'Participant', []) || []).includes(user?.id)) return showNotice(body, { title: 'That is not your session', text: "that's someone else's build session, frenn!" });
@@ -378,8 +500,12 @@ async function handleAction(body) {
     const sessionProject = project || await store.getProject(field(session, 'Project', [])[0]);
     await store.cancelSession(session.id);
     if (field(session, 'Slack Channel ID') && field(session, 'Slack Message TS')) await slack('chat.update', { channel: field(session, 'Slack Channel ID'), ts: field(session, 'Slack Message TS'), text: 'Waypoint session cancelled', blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(sessionProject, 'Project Name'), focus: field(session, 'Focus'), goal: field(session, 'Goal'), sessionStatus: 'Cancelled', sessionId: session.id }) });
+    if (field(session, 'Completion Prompt TS')) {
+      await store.updateCompletion(session.id, { 'Completion State': 'Cancelled', 'Completion Error': '' });
+      await updateCompletionThread(session, [{ type: 'section', text: { type: 'mrkdwn', text: 'this build was cancelled. your recorded work is still safe.' } }], 'Waypoint build cancelled').catch((error) => console.error('Unable to close completion prompt after cancellation', error));
+    }
     await publishHome(body.user.id);
-    return replaceModal(body, noticeModal({ title: 'Session cancelled', text: 'all good — your tracked work and saved robot are still here.', buttons: [button('Back to Your Waypoint', 'wp_back_mission', undefined, 'primary')] }));
+    return replaceModal(body, noticeModal({ title: 'Session cancelled', text: 'all good; your tracked work and saved robot are still here.', buttons: [button('Back to Your Waypoint', 'wp_back_mission', undefined, 'primary')] }));
   }
   if (actionId === 'wp_back_mission') return refreshSurface(body.user.id, body.view?.id);
   if (actionId === 'wp_edit_robot') return project ? replaceModal(body, projectModal(project)) : undefined;
@@ -396,6 +522,7 @@ async function handleAction(body) {
   if (actionId === 'wp_milestones' || actionId === 'wp_my_scraps' || actionId === 'wp_scraps_page') return;
   if (actionId === 'wp_work_history' || actionId === 'wp_history_page') return replaceModal(body, workHistoryModal(await workHistory(project), actionId === 'wp_history_page' ? Number(actionValue || 0) : 0));
   if (actionId === 'wp_refresh_progress') {
+    if (inModal(body)) await replaceModal(body, loadingModal({ emoji: ':dozer-matrix:', text: "checking how much code you've been writing..." }));
     const time = project ? await store.syncProjectTime(project, user).catch((error) => ({ error })) : {};
     const hardware = project ? await store.syncHardwareTracking(project, user).catch((error) => ({ error })) : {};
     if (time.error) console.error('Hackatime progress refresh failed', { projectId: project?.id, userId: user?.id, error: time.error.message });
@@ -454,21 +581,10 @@ async function handleAction(body) {
       const project = projects[0];
       await store.startSession({ user, project, focus: action.value });
       const guide = action.value === 'pcb' ? '/guides/pcb-guide' : action.value === 'chassis' ? '/guides/chassis-guide' : '/guides/ros2-package-guide';
+      const focusLabel = action.value === 'software' ? 'Firmware' : action.value === 'pcb' ? 'PCB' : 'Chassis';
       const tracking = action.value === 'software' ? 'Hackatime tracks your whole configured code project, including README and other work outside this session.' : 'record a Lapse timelapse while you work, then attach it when you finish. It will track this hardware work without being added to Hackatime.';
       if (inModal(body)) return openModal(body, sessionStartedModal({ focus: action.value, tracking, guideUrl: absolute(guide), lapseUrl: config.lapseRecordingUrl }));
-      return sendEphemeral(body.channel?.id, body.user.id, `Session started for ${action.value}. ${tracking}`, [{ type: 'section', text: { type: 'mrkdwn', text: `*${action.value.toUpperCase()} session started*\n${tracking}` } }, { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Open relevant guide' }, url: absolute(guide), action_id: 'wp_open_guide' }, { type: 'button', text: { type: 'plain_text', text: 'Start recording' }, url: config.lapseRecordingUrl, action_id: 'wp_open_lapse' }] }]);
-    }
-    case 'wp_finish_session': {
-      if (!user) return showNotice(body, { title: 'Connect Hack Club', text: 'Connect Hack Club first.' });
-      const sessions = await store.openSessionsForUser(user.id);
-      if (!sessions.length) return showNotice(body, { title: 'No open sessions', text: 'Start PCB, chassis, or software work when you begin.' });
-      const session = sessions.sort((a, b) => Date.parse(field(b, 'Started At')) - Date.parse(field(a, 'Started At')))[0];
-      const focus = String(field(session, 'Focus')).toLowerCase();
-      const lapseTimelapses = ['pcb', 'chassis'].includes(focus)
-        ? (await store.lapseTimelapsesForUser(user)).filter(store.canAttachLapseTimelapse)
-        : [];
-      if (['pcb', 'chassis'].includes(focus) && !lapseTimelapses.length) return showNotice(body, { title: 'Add a Lapse recording', text: 'finish and publish your Lapse recording first, then come back here to attach it. Unlisted recordings work too.' });
-      return openModal(body, sessionModal({ session, lapseTimelapses, prompt: sessionCompletionPrompt() }));
+      return sendEphemeral(body.channel?.id, body.user.id, `Session started for ${focusLabel}. ${tracking}`, [{ type: 'section', text: { type: 'mrkdwn', text: `*${focusLabel} session started*\n${tracking}` } }, { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Open relevant guide' }, url: absolute(guide), action_id: 'wp_open_guide' }, { type: 'button', text: { type: 'plain_text', text: 'Start recording' }, url: config.lapseRecordingUrl, action_id: 'wp_open_lapse' }] }]);
     }
     case 'wp_status': {
       if (!user) return showNotice(body, { title: 'Connect Hack Club', text: 'Connect Hack Club first.' });
@@ -505,11 +621,37 @@ async function handleView(body) {
   const state = await getParticipantState(body.user.id);
   const { user } = state;
   if (!user) return;
+  if (callback === 'wp_attach_lapse') {
+    const metadata = JSON.parse(body.view.private_metadata || '{}');
+    const session = metadata.sessionId ? await store.getSession(metadata.sessionId) : null;
+    if (!session || !(field(session, 'Participant', []) || []).includes(user.id) || !activeSessionStatus(session) || !isHardware(field(session, 'Focus'))) throw new Error('This hardware build is no longer available.');
+    const lapseId = selected(body.view.state, 'lapse');
+    await store.withParticipantLock(body.user.id, async () => {
+      const current = await store.getSession(session.id);
+      if (!activeSessionStatus(current)) throw new Error('This build is already closed.');
+      const { timelapses, claimed } = await lapsePickerData(user, { fresh: true });
+      const timelapse = timelapses.find((item) => item.id === lapseId && store.canAttachLapseTimelapse(item));
+      if (!timelapse) throw new Error('Choose one of your available Lapse recordings.');
+      if (claimed.has(String(timelapse.id)) && field(current, 'Lapse Timelapse ID') !== timelapse.id) throw new Error('That Lapse recording is already attached to another completed build.');
+      await store.updateCompletion(current.id, {
+        'Lapse Timelapse ID': timelapse.id,
+        'Lapse Duration Seconds': Number(timelapse.duration || 0),
+        'Lapse Visibility': String(timelapse.visibility || 'UNLISTED'),
+        'Evidence URL': store.lapseEvidenceUrl(timelapse),
+        'Completion State': field(current, 'Completion Reply TS') ? 'Saving' : 'Awaiting update',
+        'Completion Error': '',
+      });
+      invalidateLapsePickerData(user.id);
+      await completeThreadSession(current.id);
+    });
+    await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'Lapse attached', text: 'Your recording is private for review. Return to the build thread and reply with your next update to finish this build.' }) });
+    return;
+  }
   if (callback === 'wp_start_session') {
     const metadata = JSON.parse(body.view.private_metadata || '{}');
     const focus = metadata.fixedFocus || selected(body.view.state, 'focus');
     const goal = value(body.view.state, 'goal', 'value').trim();
-    if (!['pcb', 'chassis', 'software'].includes(focus) || goal.length < 4) throw new Error('Choose PCB, chassis, or software and write a short goal before starting.');
+    if (!['pcb', 'chassis', 'software'].includes(focus) || goal.length < 4) throw new Error('Choose PCB, Chassis, or Firmware and write a short goal before starting.');
     if (state.stage !== 'READY_TO_BUILD' || !state.project) throw new Error('Finish Waypoint setup before starting a build session.');
     return store.withParticipantLock(body.user.id, async () => {
       const current = await getParticipantState(body.user.id);
@@ -560,45 +702,6 @@ async function handleView(body) {
     await store.recordEvent({ type: 'hackatime_projects_updated', slackId: body.user.id, projectId: project.id, metadata: { count: chosen.length } });
     await publishHome(body.user.id);
     await slack('views.update', { view_id: body.view.id, view: settingsModal(await getParticipantState(body.user.id), { connectUrls: accountUrls(body.user.id) }) });
-  }
-  if (callback === 'wp_session_finish') {
-    const metadata = JSON.parse(body.view.private_metadata || '{}');
-    const session = metadata.sessionId ? await store.getSession(metadata.sessionId) : null;
-    if (!session || !(field(session, 'Participant', []) || []).includes(user.id) || !['active', 'publishing'].includes(String(field(session, 'Session Status')).toLowerCase())) throw new Error('This session is no longer available to finish.');
-    const projectId = field(session, 'Project', [])[0];
-    const project = projectId ? await store.getProject(projectId) : null;
-    if (!project) throw new Error('This session no longer has a robot project.');
-    const focus = String(field(session, 'Focus')).toLowerCase();
-    let evidenceUrl = value(body.view.state, 'evidence', 'value');
-    let lapseTimelapseId = '';
-    let lapseDurationSeconds = 0;
-    let lapseVisibility = '';
-    if (['pcb', 'chassis'].includes(focus)) {
-      const lapseId = selected(body.view.state, 'lapse');
-      const { timelapses, claimed } = await lapsePickerData(user);
-      const timelapse = timelapses.find((candidate) => candidate.id === lapseId && store.canAttachLapseTimelapse(candidate));
-      if (!timelapse) throw new Error('Choose one of your available Lapse recordings before finishing this session.');
-      if (claimed.has(String(timelapse.id))) throw new Error('That Lapse recording is already attached to another completed scrap. Choose a different recording.');
-      evidenceUrl = store.lapseEvidenceUrl(timelapse);
-      lapseTimelapseId = timelapse.id;
-      lapseDurationSeconds = Number(timelapse.duration || 0);
-      lapseVisibility = String(timelapse.visibility || 'UNLISTED');
-    }
-    await store.finishSession({ sessionId: session.id, progress: value(body.view.state, 'progress', 'value'), evidenceUrl, lapseTimelapseId, lapseDurationSeconds, lapseVisibility });
-    if (lapseTimelapseId) invalidateLapsePickerData(user.id);
-    const hardware = await store.syncHardwareTracking(project, user).catch((error) => ({ error: error.message }));
-    const sync = await store.syncProjectTime(project, user).catch((error) => ({ error: error.message }));
-    await store.syncLapseEvidence(project, user).catch((error) => ({ error: error.message }));
-    if (field(session, 'Slack Channel ID') && field(session, 'Slack Message TS')) {
-      await slack('chat.update', { channel: field(session, 'Slack Channel ID'), ts: field(session, 'Slack Message TS'), text: 'Waypoint session completed', blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(project, 'Project Name'), focus, goal: field(session, 'Goal'), sessionStatus: 'Completed', sessionId: session.id }) });
-      const publicUpdate = escapeMrkdwn(value(body.view.state, 'progress', 'value'));
-      await slack('chat.postMessage', { channel: field(session, 'Slack Channel ID'), thread_ts: field(session, 'Slack Message TS'), text: 'Waypoint build update', blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `*<@${field(user, 'Slack ID')}> shared a build update*\n${publicUpdate}` } }] });
-    }
-    await store.recordEvent({ type: 'session_logged', slackId: body.user.id, projectId: project.id, metadata: { ...(sync.error && { trackingSyncError: sync.error }), ...(hardware.error && { hardwareSyncError: hardware.error }) } });
-    if (body.view.root_view_id) await refreshSurface(body.user.id, body.view.root_view_id).catch((error) => console.error('Unable to refresh Mission Control after session completion', error));
-    await publishHome(body.user.id);
-    const tracking = sync.error || hardware.error ? 'refresh pending — open Progress to try again.' : 'refreshed';
-    await slack('views.update', { view_id: body.view.id, view: completionSavedModal({ tracking, permalink: sessionPermalink(session) }) });
   }
 }
 
@@ -856,8 +959,8 @@ async function handler(request, response) {
               if (!options.length) {
                 const hasPublished = all.some((item) => store.canAttachLapseTimelapse(item));
                 const message = !hasPublished
-                  ? 'No published Lapse recordings yet — publish one, then search again.'
-                  : 'No available Lapse recording matches — it may already be used.';
+                  ? 'No published Lapse recordings yet; publish one, then search again.'
+                  : 'No available Lapse recording matches; it may already be used.';
                 options.push({ text: { type: 'plain_text', text: message.slice(0, 75), emoji: true }, value: '__no_lapse_recording__' });
               }
               return json(response, 200, { options });
@@ -867,28 +970,22 @@ async function handler(request, response) {
             return json(response, 200, { options });
           } catch (error) {
             console.error('External select suggestion failed', error);
-            const label = body.block_id === 'lapse' ? 'Lapse is unavailable — reconnect it in Settings, then try again.' : 'Hackatime is unavailable — reconnect it in Settings, then try again.';
+            const label = body.block_id === 'lapse' ? 'Lapse is unavailable. Reconnect it in Settings, then try again.' : 'Hackatime is unavailable. Reconnect it in Settings, then try again.';
             return json(response, 200, { options: [{ text: { type: 'plain_text', text: label.slice(0, 75), emoji: true }, value: '__provider_unavailable__' }] });
           }
         }
         if (body.type === 'view_submission') {
           const errors = viewErrors(body);
           if (Object.keys(errors).length) return json(response, 200, { response_action: 'errors', errors });
-          const processing = ['wp_start_session', 'wp_session_finish', 'wp_project_create'].includes(body.view?.callback_id);
-          json(response, 200, processing ? { response_action: 'update', view: loadingModal({ emoji: ':waypoint-spin:', text: "saving what you've made..." }) } : {});
+          const processing = ['wp_start_session', 'wp_attach_lapse', 'wp_project_create'].includes(body.view?.callback_id);
+          const loading = body.view?.callback_id === 'wp_attach_lapse'
+            ? loadingModal({ emoji: ':rosie-think:', text: "lemme attach that Lapse recording..." })
+            : loadingModal({ emoji: ':waypoint-spin:', text: "saving what you've made..." });
+          json(response, 200, processing ? { response_action: 'update', view: loading } : {});
           void handleView(body).catch(async (error) => {
             console.error('Waypoint view submission failed', error);
             if (!body.view?.id) return;
-            if (body.view.callback_id === 'wp_session_finish') {
-              const metadata = JSON.parse(body.view.private_metadata || '{}');
-              const session = metadata.sessionId ? await store.getSession(metadata.sessionId).catch(() => null) : null;
-              if (session) {
-                const lapse = selected(body.view.state, 'lapse');
-                const lapseLabel = body.view.state?.values?.lapse?.value?.selected_option?.text?.text || '';
-                return slack('views.update', { view_id: body.view.id, view: sessionModal({ session, prompt: metadata.prompt || sessionCompletionPrompt(), initial: { progress: value(body.view.state, 'progress', 'value'), evidence: value(body.view.state, 'evidence', 'value'), lapse, lapseLabel }, error: 'I could not save that just now. Check your connection or evidence, then try again.' }) }).catch(console.error);
-              }
-            }
-            await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'I could not save that just now. Your existing work is safe — try again, or open Your Waypoint to recover.' }) }).catch(console.error);
+            await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'I could not save that just now. Your existing work is safe; try again.' }) }).catch(console.error);
           });
           return;
         }
@@ -903,6 +1000,7 @@ async function handler(request, response) {
       if (body.type === 'url_verification') return json(response, 200, { challenge: body.challenge });
       json(response, 200, {});
       if (body.event?.type === 'app_home_opened') void publishHome(body.event.user).catch(console.error);
+      if (body.event?.type === 'message' && body.event?.channel_type === 'channel') void handleThreadMessage(body.event).catch((error) => console.error('Waypoint completion thread message failed', error));
       return;
     }
     if (request.method === 'POST' && url.pathname === '/webhooks/fillout') {

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { blockKitPreviews, categoryStartModal, duration, isWaypointChannel, missionControlModal, onboardingBlocks, publicSessionBlocks, sessionModal, startSessionModal, trackingModal, waypointDashboard } from '../lib/slack.mjs';
+import { blockKitPreviews, categoryStartModal, duration, isWaypointChannel, lapseAttachmentModal, missionControlModal, onboardingBlocks, publicSessionBlocks, startSessionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, waypointDashboard } from '../lib/slack.mjs';
+import { acceptsCompletionReply, completionReadiness } from '../lib/store.mjs';
 
 test('limits ROSie to channels whose names contain waypoint', () => {
   assert.equal(isWaypointChannel('waypoint-general'), true);
@@ -9,19 +10,6 @@ test('limits ROSie to channels whose names contain waypoint', () => {
   assert.equal(isWaypointChannel('general'), false);
   assert.equal(isWaypointChannel('directmessage'), false);
   assert.equal(isWaypointChannel(undefined), false);
-});
-
-test('requires a private Lapse selection to finish PCB or chassis work', () => {
-  const view = sessionModal({
-    session: { id: 'recSession', fields: { Focus: 'pcb' } },
-    prompt: { label: 'what did you get done?', hint: 'share the good stuff' },
-    lapseTimelapses: [{ id: 'lapse-1', name: 'motor driver', createdAt: '2026-12-18T00:00:00.000Z', duration: 600, visibility: 'UNLISTED' }],
-  });
-  const lapse = view.blocks.find((block) => block.block_id === 'lapse');
-  assert.equal(lapse.optional, undefined);
-  assert.equal(lapse.element.type, 'static_select');
-  assert.equal(lapse.element.options[0].value, 'lapse-1');
-  assert.equal(JSON.parse(view.private_metadata).sessionId, 'recSession');
 });
 
 test('gives every button in an actions block a unique action id', () => {
@@ -42,7 +30,7 @@ test('gives every button in an actions block a unique action id', () => {
 test('uses compact hours and minutes and exposes every redesigned participant screen as a preview', () => {
   assert.equal(duration(5400), '1h 30m');
   assert.equal(duration(0), '0h');
-  for (const name of ['newlyOnboarded', 'pcbStarted', 'pcbAndChassisStarted', 'pcbAndFirmwareStarted', 'allStagesStarted', 'activeSession', 'startPcb', 'startChassis', 'firmwareBuildForm', 'progressNoWork', 'progressNoLinkedProjects', 'progress', 'submissionPreparation', 'submissionUnavailable', 'submissionUnderReview', 'submissionChangesRequested']) assert.ok(blockKitPreviews[name], `${name} preview`);
+  for (const name of ['newlyOnboarded', 'pcbStarted', 'pcbAndChassisStarted', 'pcbAndFirmwareStarted', 'allStagesStarted', 'activeSession', 'startPcb', 'startChassis', 'firmwareBuildForm', 'completionThreadPcb', 'completionThreadFirmware', 'completionThreadSaving', 'completionThreadSaved', 'attachLapse', 'progressNoWork', 'progressNoLinkedProjects', 'progress', 'submissionPreparation', 'submissionUnavailable', 'submissionUnderReview', 'submissionChangesRequested']) assert.ok(blockKitPreviews[name], `${name} preview`);
 });
 
 test('dashboard conveys progressive availability without milestones or a category picker', () => {
@@ -86,4 +74,40 @@ test('hardware flows open Lapse directly at its recording screen', () => {
   assert.match(recording.url, /\/timelapse\/create$/);
   const rootPost = publicSessionBlocks({ slackId: 'U123', robotName: 'Testbot', focus: 'pcb', goal: 'route the motor driver', sessionId: 'rec1', lapseUrl: recording.url });
   assert.equal(JSON.stringify(rootPost).includes('drop them in the thread'), false);
+});
+
+test('thread completion makes the participant reply primary and keeps Lapse private', () => {
+  const blocks = threadCompletionBlocks({ focus: 'pcb', sessionId: 'rec1', question: { emoji: ':rosie-think:', text: 'what did you make?' } });
+  assert.match(JSON.stringify(blocks), /Reply to this thread with your next update/);
+  const attach = blocks.flatMap((block) => block.elements || []).find((element) => element.action_id === 'wp_attach_lapse');
+  assert.equal(attach.value, 'rec1');
+  const modal = lapseAttachmentModal({ session: { id: 'rec1' }, lapseTimelapses: [{ id: 'tl1', name: 'board assembly', duration: 123, visibility: 'UNLISTED' }] });
+  assert.equal(modal.callback_id, 'wp_attach_lapse');
+  assert.equal(modal.blocks.filter((block) => block.type === 'input').length, 1);
+  assert.match(JSON.stringify(modal.blocks), /Private for review/);
+  assert.doesNotMatch(JSON.stringify(modal.blocks), /what did you get done/i);
+});
+
+test('hardware completion is order-independent while firmware needs only the thread reply', () => {
+  const base = { fields: { Focus: 'pcb' } };
+  assert.deepEqual(completionReadiness(base), { ready: false, state: 'Awaiting update and Lapse' });
+  assert.deepEqual(completionReadiness({ fields: { Focus: 'pcb', 'Completion Reply TS': '1.1' } }), { ready: false, state: 'Awaiting Lapse' });
+  assert.deepEqual(completionReadiness({ fields: { Focus: 'pcb', 'Lapse Timelapse ID': 'tl1' } }), { ready: false, state: 'Awaiting update' });
+  assert.deepEqual(completionReadiness({ fields: { Focus: 'pcb', 'Completion Reply TS': '1.1', 'Lapse Timelapse ID': 'tl1' } }), { ready: true, state: 'Saving' });
+  assert.deepEqual(completionReadiness({ fields: { Focus: 'software', 'Completion Reply TS': '1.1' } }), { ready: true, state: 'Saving' });
+});
+
+test('completion accepts only the initiating owner once in the exact build thread', () => {
+  const session = { fields: { 'Session Status': 'Active', 'Completion Prompt TS': '2.1', 'Slack Channel ID': 'C-waypoint', 'Slack Message TS': '1.0' } };
+  const scoped = { ownerSlackId: 'U-owner', channelId: 'C-waypoint', threadTs: '1.0' };
+  assert.equal(acceptsCompletionReply(session, { ...scoped, slackId: 'U-owner' }), true);
+  assert.equal(acceptsCompletionReply(session, { ...scoped, slackId: 'U-other' }), false);
+  assert.equal(acceptsCompletionReply(session, { ...scoped, slackId: 'U-owner', threadTs: '8.0' }), false);
+  assert.equal(acceptsCompletionReply({ fields: { ...session.fields, 'Completion Reply TS': '3.1' } }, { ...scoped, slackId: 'U-owner' }), false);
+  assert.equal(acceptsCompletionReply({ fields: { ...session.fields, 'Session Status': 'Cancelled' } }, { ...scoped, slackId: 'U-owner' }), false);
+});
+
+test('slow completion operations render one editable loading state and recoverable tracking result', () => {
+  assert.match(JSON.stringify(threadLoadingBlocks({ emoji: ':waypoint-spin:', text: "saving what you've made..." })), /waypoint-spin/);
+  assert.match(JSON.stringify(threadCompletionSavedBlocks({ focus: 'software', trackingError: 'provider timeout' })), /could not refresh tracked hours/);
 });

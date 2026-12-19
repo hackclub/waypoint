@@ -42,14 +42,3 @@ node app/server.mjs
 ```
 
 See [Airtable setup](docs/AIRTABLE.md), [Slack setup](docs/SLACK.md), and [Orchard deployment](docs/DEPLOYMENT.md) for the production workflow.
-
-## Launch checklist
-
-- [ ] Add the six Waypoint operational tables to the existing program Airtable base and run `node scripts/check-airtable-schema.mjs`.
-- [ ] Configure the official Fillout submission form to write to the existing standard YSWS Project Submissions component.
-- [ ] Clone/connect the official NPS Fillout template, set `NPS_FORM_URL`, and arrange the approved Loops/Metabase event mapping described in [analytics setup](docs/ANALYTICS.md).
-- [ ] Register HQ-official Hack Club Auth and Hackatime OAuth applications with the final callback URLs.
-- [ ] Add production secrets in Orchard and confirm `https://waypoint.hackclub.com/healthz`.
-- [ ] Configure `/waypoint`, App Home, interactivity, and event URLs in Slack with a test workspace/user.
-- [ ] Run one test participant through auth, project creation, each session focus, Hackatime sync, Lapse evidence, Fillout submission, review, Airtable Unified automation, and manual fulfillment tracking.
-- [ ] Verify the landing page's required Hack Club, privacy, fulfillment bounty, and security links after deployment.
