@@ -353,7 +353,16 @@ export function trackingModal(project, { empty = false, detected = [] } = {}) {
   return modal({ callback_id: 'wp_tracking_edit', title: 'Hackatime projects', submit: 'Save projects', metadata: { projectId: project.id }, blocks: [header('link code projects'), section(empty ? "haven't started coding yet? no worries! once Hackatime detects your first project, come back here and link it." : 'choose the projects Hackatime has detected. all time in the selected projects counts.'), input({ id: 'projects', label: 'your Hackatime projects', optional: true, element }), context(['PCB and chassis work use Lapse, not Hackatime.']), actions([linkButton('Set up Hackatime', 'wp_open_hackatime_setup', 'https://hackatime.hackclub.com/my/wakatime_setup'), button('Back to settings', 'wp_settings')])] });
 }
 
-export function sessionStartedModal({ focus, guideUrl, lapseUrl, permalink }) { const guide = focus === 'pcb' ? 'PCB guide' : focus === 'chassis' ? 'Chassis guide' : 'ROS 2 guide'; return modal({ callback_id: 'wp_started', title: 'Building!', blocks: [header("you're all set!"), section(`your *${focusTitle(focus)}* build is public now. ${focus === 'software' ? 'keep Hackatime running while you code.' : 'record with Lapse and attach it when you finish.'}`), actions([permalink && linkButton('My build thread', 'wp_open_session_thread', permalink, 'primary'), guideUrl && linkButton(guide, 'wp_open_guide', guideUrl), lapseUrl && linkButton('Start recording', 'wp_open_lapse', lapseUrl)]), actions([button('Back to Your Waypoint', 'wp_back_mission')])] }); }
+export function sessionStartedModal({ permalink }) {
+  return modal({
+    callback_id: 'wp_started', title: 'Building!',
+    blocks: [
+      section("your build thread is ready. head over there to share what you're making."),
+      actions([permalink && linkButton('Open build thread', 'wp_open_session_thread', permalink, 'primary')]),
+      actions([button('Back to Your Waypoint', 'wp_back_mission')]),
+    ],
+  });
+}
 export function completionSavedModal({ tracking = 'saved', permalink = '' } = {}) { return modal({ callback_id: 'wp_completion_saved', title: 'Build saved', blocks: [header('nice work!!'), section(`your written update was posted in the build thread. *Tracking:* ${escapeMrkdwn(tracking)}`), actions([permalink && linkButton('My build thread', 'wp_open_session_thread', permalink, 'primary'), button('Back to Your Waypoint', 'wp_back_mission')])] }); }
 export function submissionModal({ filloutUrl = '', feedback = '', status = '', guideUrls = {} } = {}) {
   const normalized = String(status).toLowerCase();

@@ -268,8 +268,8 @@ export async function startSession({ user, project, focus, goal, operationId }) 
   });
 }
 
-export async function markSessionPublished(sessionId, { channelId, messageTs }) {
-  return updateRecord(table('sessions'), sessionId, { 'Session Status': 'Active', 'Slack Channel ID': channelId, 'Slack Message TS': messageTs, 'Publish Error': '' });
+export async function markSessionPublished(sessionId, { channelId, messageTs, threadInviteTs = '' }) {
+  return updateRecord(table('sessions'), sessionId, { 'Session Status': 'Active', 'Slack Channel ID': channelId, 'Slack Message TS': messageTs, ...(threadInviteTs && { 'Slack Thread Invite TS': threadInviteTs }), 'Publish Error': '' });
 }
 
 export async function markSessionPublishFailed(sessionId, error) {

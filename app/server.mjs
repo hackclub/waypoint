@@ -244,7 +244,7 @@ function stageIsAvailable(state, focus) {
 
 function sessionPermalink(session) {
   const channel = field(session, 'Slack Channel ID');
-  const ts = field(session, 'Slack Message TS');
+  const ts = field(session, 'Slack Thread Invite TS') || field(session, 'Slack Message TS');
   return channel && ts ? `https://slack.com/archives/${encodeURIComponent(channel)}/p${String(ts).replace('.', '')}` : '';
 }
 
@@ -275,17 +275,19 @@ async function publishSession(session, user, project) {
   // Put the social prompt in the build's actual thread, where photos,
   // discoveries, and questions belong. Its failure must not invalidate an
   // otherwise successful root post.
+  let threadInviteTs = '';
   try {
-    await slack('chat.postMessage', {
+    const invitation = await slack('chat.postMessage', {
       channel: posted.channel,
       thread_ts: posted.ts,
       text: 'Share photos and details as you work in this thread.',
       blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `hey <@${field(user, 'Slack ID')}>! share photos and details as you work! i want to see this robot take shape :dozer-wave:` } }],
     });
+    threadInviteTs = invitation.ts || '';
   } catch (error) {
     console.warn('Build session was posted but ROSie could not add its thread invitation.', { sessionId: session.id, channel: posted.channel, messageTs: posted.ts, error: error.message });
   }
-  return store.markSessionPublished(session.id, { channelId: posted.channel, messageTs: posted.ts });
+  return store.markSessionPublished(session.id, { channelId: posted.channel, messageTs: posted.ts, threadInviteTs });
 }
 
 const isHardware = (focus) => ['pcb', 'chassis'].includes(String(focus).toLowerCase());
