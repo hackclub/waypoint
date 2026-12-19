@@ -6,13 +6,13 @@ if (!token || !baseId) throw new Error('AIRTABLE_TOKEN and AIRTABLE_BASE_ID are 
 
 const expected = {
   [process.env.AIRTABLE_USERS_TABLE || 'Waypoint Users']: ['Slack ID', 'Hack Club ID', 'Email', 'Name', 'Eligibility', 'Program Status', 'Hackatime Token', 'Hackatime User ID', 'Hackatime Trust', 'Lapse Token', 'Joined At', 'Last Reminder At'],
-  [process.env.AIRTABLE_PROJECTS_TABLE || 'Waypoint Projects']: ['Project Name', 'Participant', 'Repo URL', 'Hackatime Projects', 'PCB Status', 'Chassis Status', 'Software Status', 'Status', 'Tracked Seconds', 'Eligible Seconds', 'Approved Seconds', 'Last Synced At', 'Hackatime Trust', 'Lapse Timelapses', 'Lapse Evidence URLs', 'Last Lapse Synced At', 'Reviewer Feedback', 'Reviewer Justification', 'Reviewed At', 'Created At'],
-  [process.env.AIRTABLE_SESSIONS_TABLE || 'Waypoint Sessions']: ['Project', 'Participant', 'Focus', 'Started At', 'Finished At', 'Progress', 'Evidence URL', 'Tracking Guidance'],
+  [process.env.AIRTABLE_PROJECTS_TABLE || 'Waypoint Projects']: ['Project Name', 'Participant', 'Robot Description', 'Repo URL', 'Hackatime Projects', 'PCB Status', 'Chassis Status', 'Software Status', 'Status', 'Hackatime Seconds', 'PCB Seconds', 'Chassis Seconds', 'Tracked Seconds', 'Eligible Seconds', 'Approved Seconds', 'Last Synced At', 'Hackatime Trust', 'Lapse Timelapses', 'Lapse Evidence URLs', 'Last Lapse Synced At', 'Reviewer Feedback', 'Reviewer Justification', 'Reviewed At', 'Created At'],
+  [process.env.AIRTABLE_SESSIONS_TABLE || 'Waypoint Sessions']: ['Project', 'Participant', 'Focus', 'Goal', 'Session Status', 'Started At', 'Finished At', 'Cancelled At', 'Progress', 'Evidence URL', 'Lapse Timelapse ID', 'Lapse Duration Seconds', 'Lapse Visibility', 'Slack Channel ID', 'Slack Message TS', 'Slack Completion Message TS', 'Operation ID', 'Publish Error', 'Tracking Guidance'],
   [process.env.AIRTABLE_SUBMISSIONS_TABLE || 'Waypoint Submissions']: [],
   [process.env.AIRTABLE_FULFILLMENTS_TABLE || 'Waypoint Fulfillments']: ['Project', 'Kit', 'PCB Grant', 'Chassis Print', 'Shipping State', 'Tracking Number', 'Notes'],
   [process.env.AIRTABLE_EVENTS_TABLE || 'Waypoint Events']: ['Type', 'Slack ID', 'Project', 'Occurred At', 'Metadata'],
 };
-const numberFields = new Set(['Tracked Seconds', 'Eligible Seconds', 'Approved Seconds', 'Lapse Timelapses']);
+const numberFields = new Set(['Hackatime Seconds', 'PCB Seconds', 'Chassis Seconds', 'Tracked Seconds', 'Eligible Seconds', 'Approved Seconds', 'Lapse Timelapses', 'Lapse Duration Seconds']);
 
 const response = await fetch(`https://api.airtable.com/v0/meta/bases/${baseId}/tables`, { headers: { Authorization: `Bearer ${token}` } });
 if (!response.ok) throw new Error(`Airtable metadata API returned ${response.status}: ${(await response.text()).slice(0, 500)}`);

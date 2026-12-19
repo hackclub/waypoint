@@ -7,8 +7,8 @@ Create the following tables exactly (or provide their names via the `AIRTABLE_*_
 | Table | Fields |
 | --- | --- |
 | `Waypoint Users` | Slack ID, Hack Club ID, Email, Name, Eligibility, Program Status, Hackatime Token, Hackatime User ID, Hackatime Trust, Lapse Token, Joined At, Last Reminder At |
-| `Waypoint Projects` | Project Name, Participant, Repo URL, Hackatime Projects, PCB Status, Chassis Status, Software Status, Status, Tracked Seconds, Eligible Seconds, Approved Seconds, Last Synced At, Hackatime Trust, Lapse Timelapses, Lapse Evidence URLs, Last Lapse Synced At, Reviewer Feedback, Reviewer Justification, Reviewed At, Created At |
-| `Waypoint Sessions` | Project, Participant, Focus, Started At, Finished At, Progress, Evidence URL, Tracking Guidance |
+| `Waypoint Projects` | Project Name, Participant, Robot Description, Repo URL, Hackatime Projects, PCB Status, Chassis Status, Software Status, Status, Hackatime Seconds, PCB Seconds, Chassis Seconds, Tracked Seconds, Eligible Seconds, Approved Seconds, Last Synced At, Hackatime Trust, Lapse Timelapses, Lapse Evidence URLs, Last Lapse Synced At, Reviewer Feedback, Reviewer Justification, Reviewed At, Created At |
+| `Waypoint Sessions` | Project, Participant, Focus, Goal, Session Status, Started At, Finished At, Cancelled At, Progress, Evidence URL, Lapse Timelapse ID, Lapse Duration Seconds, Lapse Visibility, Slack Channel ID, Slack Message TS, Slack Completion Message TS, Operation ID, Publish Error, Tracking Guidance |
 | `Waypoint Submissions` | Optional internal mirror for Fillout notification data. It is not the standard YSWS submission table. |
 | `Waypoint Fulfillments` | Project, Kit, PCB Grant, Chassis Print, Shipping State, Tracking Number, Notes |
 | `Waypoint Events` | Type, Slack ID, Project, Occurred At, Metadata |
@@ -16,3 +16,9 @@ Create the following tables exactly (or provide their names via the `AIRTABLE_*_
 For an empty base, you can bootstrap only these Waypoint-owned tables from the deployed container with `node app/bootstrap-airtable-schema.mjs --apply`. First run it without `--apply` to see its plan. It requires `schema.bases:read` and `schema.bases:write` in addition to record read/write; it never deletes or changes an existing field and never touches the official YSWS submission component or Unified DB tables. Then run `node scripts/check-airtable-schema.mjs` with the environment loaded. The checker uses Airtable's schema read endpoint and makes no changes. The service AES-GCM encrypts Hackatime and Lapse OAuth tokens before writing them to Airtable, using `WAYPOINT_APP_SECRET`; do not rotate that secret without a token re-connection plan. An Airtable base is the persistent store here, so this schema check is the deployment migration gate rather than a SQL migration. Old bases created by an earlier bootstrapper can retain text-formatted time columns: the service writes compatibly to those, but convert `Tracked Seconds`, `Eligible Seconds`, `Approved Seconds`, and `Lapse Timelapses` to Number fields when convenient.
 
 Keep the official YSWS Project Submissions component and its linked Unified DB configuration untouched. Configure Fillout to write the final submission to that standard component. Reviewers verify the project there and use its existing automation to submit it to Unified YSWS.
+
+## Additive session migration
+
+Before deploying the public-session redesign, add the new fields above. Use Number fields for `Hackatime Seconds`, `PCB Seconds`, `Chassis Seconds`, and `Lapse Duration Seconds`; use single-line text for Slack IDs/timestamps, operation IDs, recording IDs, and status; use long text for `Goal`, `Progress`, and `Publish Error`.
+
+No existing records are deleted or rewritten. Old sessions without `Session Status` or Slack references are treated as legacy active sessions and surfaced privately to their owner with **Recover public session**, **Finish legacy session**, or **Cancel session** controls.

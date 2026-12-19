@@ -17,8 +17,8 @@ const table = (key, primary, fields, links = []) => ({
 // changed by this bootstrapper.
 const schema = [
   table('users', 'Slack ID', ['Hack Club ID', 'Email', 'Name', 'Eligibility', 'Program Status', 'Hackatime Token', 'Hackatime User ID', 'Hackatime Trust', 'Lapse Token', 'Joined At', 'Last Reminder At']),
-  table('projects', 'Project Name', ['Repo URL', 'Hackatime Projects', 'PCB Status', 'Chassis Status', 'Software Status', 'Status', 'Tracked Seconds', 'Eligible Seconds', 'Approved Seconds', 'Last Synced At', 'Hackatime Trust', 'Lapse Timelapses', 'Lapse Evidence URLs', 'Last Lapse Synced At', 'Reviewer Feedback', 'Reviewer Justification', 'Reviewed At', 'Created At'], [{ name: 'Participant', table: 'users' }]),
-  table('sessions', 'Focus', ['Started At', 'Finished At', 'Progress', 'Evidence URL', 'Tracking Guidance'], [{ name: 'Project', table: 'projects' }, { name: 'Participant', table: 'users' }]),
+  table('projects', 'Project Name', ['Robot Description', 'Repo URL', 'Hackatime Projects', 'PCB Status', 'Chassis Status', 'Software Status', 'Status', 'Hackatime Seconds', 'PCB Seconds', 'Chassis Seconds', 'Tracked Seconds', 'Eligible Seconds', 'Approved Seconds', 'Last Synced At', 'Hackatime Trust', 'Lapse Timelapses', 'Lapse Evidence URLs', 'Last Lapse Synced At', 'Reviewer Feedback', 'Reviewer Justification', 'Reviewed At', 'Created At'], [{ name: 'Participant', table: 'users' }]),
+  table('sessions', 'Focus', ['Goal', 'Session Status', 'Started At', 'Finished At', 'Cancelled At', 'Progress', 'Evidence URL', 'Lapse Timelapse ID', 'Lapse Duration Seconds', 'Lapse Visibility', 'Slack Channel ID', 'Slack Message TS', 'Slack Completion Message TS', 'Operation ID', 'Publish Error', 'Tracking Guidance'], [{ name: 'Project', table: 'projects' }, { name: 'Participant', table: 'users' }]),
   table('submissions', 'Submission ID', []),
   table('fulfillments', 'Kit', ['PCB Grant', 'Chassis Print', 'Shipping State', 'Tracking Number', 'Notes'], [{ name: 'Project', table: 'projects' }]),
   table('events', 'Type', ['Slack ID', 'Occurred At', 'Metadata'], [{ name: 'Project', table: 'projects' }]),
@@ -41,7 +41,7 @@ async function request(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 
-const numberFields = new Set(['Tracked Seconds', 'Eligible Seconds', 'Approved Seconds', 'Lapse Timelapses']);
+const numberFields = new Set(['Hackatime Seconds', 'PCB Seconds', 'Chassis Seconds', 'Tracked Seconds', 'Eligible Seconds', 'Approved Seconds', 'Lapse Timelapses', 'Lapse Duration Seconds']);
 const field = (name) => ({
   name,
   type: numberFields.has(name) ? 'number' : 'singleLineText',

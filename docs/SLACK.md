@@ -6,7 +6,9 @@ Create one slash command and one interaction surface:
 - Interactivity & Shortcuts request URL → `https://waypoint.hackclub.com/slack/interactions`
 - Event Subscriptions request URL → `https://waypoint.hackclub.com/slack/events`; subscribe to `app_home_opened`.
 
-Enable the App Home Messages tab. The app publishes the same small mission-control interface there as `/waypoint`: account connections, project creation, PCB/chassis/software session starts, progress, session logs, and final Fillout submission.
+Set `SLACK_COMMUNITY_CHANNEL_ID` to the channel ID of the real `#waypoint` community channel and invite ROSie to it. Every build session is posted there, even if it starts from App Home or an allowed testing channel. `SLACK_ALLOWED_CHANNEL_IDS` is an optional comma-separated list of command/testing channels. When either variable is set, channel IDs are authoritative; the old name-substring fallback is only for local migration/testing.
+
+Enable the App Home Messages tab. The app publishes the participant's current onboarding stage or private Mission Control there. It never creates a private substitute for a public build session.
 
 Minimum bot scopes: `chat:write`, `commands`, and `users:read` only if you choose to enrich participant names. Add `im:write` only when enabling the optional reminder worker. Add no scopes that are not used. Install the app only after `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN`, `PUBLIC_URL`, `AIRTABLE_*`, and `WAYPOINT_APP_SECRET` are configured.
 

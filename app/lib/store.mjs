@@ -4,6 +4,20 @@ import { decryptSecret, encryptSecret } from './crypto.mjs';
 
 const table = (name) => config.airtable.tables[name];
 const now = () => new Date().toISOString();
+const participantLocks = new Map();
+
+export async function withParticipantLock(slackId, work) {
+  const previous = participantLocks.get(slackId) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => { release = resolve; });
+  const tail = previous.then(() => current);
+  participantLocks.set(slackId, tail);
+  await previous;
+  try { return await work(); } finally {
+    release();
+    if (participantLocks.get(slackId) === tail) participantLocks.delete(slackId);
+  }
+}
 
 function stringFormula(fieldName, value) {
   return `{${fieldName}}=${JSON.stringify(String(value))}`;
@@ -26,14 +40,14 @@ export async function getUser(userId) {
   return getRecord(table('users'), userId);
 }
 
-export async function upsertUserFromSlack({ slackId, name = '', email = '', hackClubId = '', eligibility = 'Pending', hackatimeToken = undefined, hackatimeUserId = '', lapseToken = undefined }) {
+export async function upsertUserFromSlack({ slackId, name = '', email = '', hackClubId = '', eligibility = undefined, hackatimeToken = undefined, hackatimeUserId = '', lapseToken = undefined }) {
   const existing = await getUserBySlack(slackId);
   const fields = {
     'Slack ID': slackId,
     ...(name && { Name: name }),
     ...(email && { Email: email }),
     ...(hackClubId && { 'Hack Club ID': hackClubId }),
-    ...(eligibility && { Eligibility: eligibility }),
+    ...(eligibility !== undefined && { Eligibility: eligibility }),
     ...(hackatimeUserId && { 'Hackatime User ID': hackatimeUserId }),
     ...(hackatimeToken !== undefined && { 'Hackatime Token': encryptSecret(config.appSecret, hackatimeToken) }),
     ...(lapseToken !== undefined && { 'Lapse Token': encryptSecret(config.appSecret, lapseToken) }),
@@ -43,6 +57,8 @@ export async function upsertUserFromSlack({ slackId, name = '', email = '', hack
 }
 
 export async function createProject({ user, name, repoUrl, hackatimeProjects }) {
+  const existing = await projectsForUser(user.id);
+  if (existing.length) return existing[0];
   return createRecord(table('projects'), {
     'Project Name': name,
     Participant: linked(user.id),
@@ -57,7 +73,7 @@ export async function createProject({ user, name, repoUrl, hackatimeProjects }) 
 }
 
 export async function projectsForUser(userId) {
-  const records = await listRecords(table('projects'), { maxRecords: 100 });
+  const records = await listRecords(table('projects'), { maxRecords: 10_000 });
   return records.filter((project) => (field(project, 'Participant', []) || []).includes(userId));
 }
 
@@ -65,22 +81,51 @@ export async function getProject(projectId) {
   return getRecord(table('projects'), projectId);
 }
 
-export async function startSession({ user, project, focus }) {
+export async function updateProject(projectId, { name, description, repoUrl, hackatimeProjects, pcbStatus, chassisStatus, softwareStatus }) {
+  return updateRecord(table('projects'), projectId, {
+    ...(name !== undefined && { 'Project Name': name }),
+    ...(description !== undefined && { 'Robot Description': description }),
+    ...(repoUrl !== undefined && { 'Repo URL': repoUrl }),
+    ...(hackatimeProjects !== undefined && { 'Hackatime Projects': hackatimeProjects }),
+    ...(pcbStatus !== undefined && { 'PCB Status': pcbStatus }),
+    ...(chassisStatus !== undefined && { 'Chassis Status': chassisStatus }),
+    ...(softwareStatus !== undefined && { 'Software Status': softwareStatus }),
+  });
+}
+
+export async function startSession({ user, project, focus, goal, operationId }) {
   return createRecord(table('sessions'), {
     Project: linked(project.id),
     Participant: linked(user.id),
     Focus: focus,
+    Goal: goal,
+    'Session Status': 'Publishing',
+    'Operation ID': operationId,
     'Started At': now(),
     'Tracking Guidance': focus === 'software' ? 'Hackatime tracks all code work in your configured project, including work outside this ROSie session.' : 'Record and publish a Lapse timelapse, then attach it when you finish this session. Do not sync hardware recordings into Hackatime.',
   });
 }
 
-export async function finishSession({ sessionId, progress, evidenceUrl }) {
+export async function markSessionPublished(sessionId, { channelId, messageTs }) {
+  return updateRecord(table('sessions'), sessionId, { 'Session Status': 'Active', 'Slack Channel ID': channelId, 'Slack Message TS': messageTs, 'Publish Error': '' });
+}
+
+export async function markSessionPublishFailed(sessionId, error) {
+  return updateRecord(table('sessions'), sessionId, { 'Session Status': 'Publish failed', 'Publish Error': String(error).slice(0, 500) });
+}
+
+export async function finishSession({ sessionId, progress, evidenceUrl, lapseTimelapseId = '', lapseDurationSeconds = 0, lapseVisibility = '' }) {
   return updateRecord(table('sessions'), sessionId, {
+    'Session Status': 'Completed',
     'Finished At': now(),
     Progress: progress,
     'Evidence URL': evidenceUrl || '',
+    ...(lapseTimelapseId && { 'Lapse Timelapse ID': lapseTimelapseId, 'Lapse Duration Seconds': lapseDurationSeconds, 'Lapse Visibility': lapseVisibility }),
   });
+}
+
+export async function cancelSession(sessionId) {
+  return updateRecord(table('sessions'), sessionId, { 'Session Status': 'Cancelled', 'Cancelled At': now() });
 }
 
 export async function getSession(sessionId) {
@@ -88,8 +133,23 @@ export async function getSession(sessionId) {
 }
 
 export async function openSessionsForUser(userId) {
-  const records = await listRecords(table('sessions'), { maxRecords: 100 });
-  return records.filter((session) => (field(session, 'Participant', []) || []).includes(userId) && !field(session, 'Finished At'));
+  const records = await listRecords(table('sessions'), { maxRecords: 10_000 });
+  return records.filter((session) => {
+    const status = String(field(session, 'Session Status')).toLowerCase();
+    const legacyActive = !status && !field(session, 'Finished At') && !field(session, 'Cancelled At');
+    return (field(session, 'Participant', []) || []).includes(userId) && (legacyActive || ['publishing', 'active', 'publish failed'].includes(status));
+  });
+}
+
+export async function sessionsForProject(projectId) {
+  const records = await listRecords(table('sessions'), { maxRecords: 10_000 });
+  return records.filter((session) => (field(session, 'Project', []) || []).includes(projectId));
+}
+
+export async function lapseRecordingClaimed(timelapseId) {
+  if (!timelapseId) return false;
+  const sessions = await listRecords(table('sessions'), { maxRecords: 10_000 });
+  return sessions.some((session) => field(session, 'Lapse Timelapse ID') === timelapseId && String(field(session, 'Session Status')).toLowerCase() === 'completed');
 }
 
 export async function lapseTimelapsesForUser(user) {
@@ -111,18 +171,32 @@ export async function lapseTimelapsesForUser(user) {
   return timelapses;
 }
 
-async function selectedLapseSeconds(project, user, timelapses) {
-  const sessions = await listRecords(table('sessions'), { maxRecords: 100 });
-  const evidenceUrls = new Set(sessions
-    .filter((session) => (field(session, 'Project', []) || []).includes(project.id))
-    .map((session) => field(session, 'Evidence URL'))
-    .filter(Boolean));
-  const selected = timelapses.filter((timelapse) => evidenceUrls.has(timelapse.playbackUrl));
-  // A Lapse recording that has already been synchronized into Hackatime is
-  // included in the project-wide Hackatime total, so do not add it twice.
-  return selected
-    .filter((timelapse) => !timelapse.private?.hackatimeProject)
-    .reduce((total, timelapse) => total + Number(timelapse.duration || 0), 0);
+export async function hardwareTotals(projectId) {
+  const sessions = await sessionsForProject(projectId);
+  const totals = { pcbSeconds: 0, chassisSeconds: 0 };
+  for (const session of sessions) {
+    if (String(field(session, 'Session Status')).toLowerCase() !== 'completed') continue;
+    const seconds = Number(field(session, 'Lapse Duration Seconds', 0));
+    if (!Number.isFinite(seconds) || seconds <= 0) continue;
+    if (field(session, 'Focus') === 'pcb') totals.pcbSeconds += seconds;
+    if (field(session, 'Focus') === 'chassis') totals.chassisSeconds += seconds;
+  }
+  return totals;
+}
+
+export async function syncHardwareTracking(project, user) {
+  const { pcbSeconds, chassisSeconds } = await hardwareTotals(project.id);
+  const hackatimeSeconds = Number(field(project, 'Hackatime Seconds', 0));
+  const trackedSeconds = hackatimeSeconds + pcbSeconds + chassisSeconds;
+  const eligibleSeconds = field(project, 'Hackatime Trust') === 'red' ? 0 : trackedSeconds;
+  await updateRecord(table('projects'), project.id, {
+    'PCB Seconds': pcbSeconds,
+    'Chassis Seconds': chassisSeconds,
+    'Tracked Seconds': trackedSeconds,
+    'Eligible Seconds': eligibleSeconds,
+    'Last Synced At': now(),
+  });
+  return { synced: true, pcbSeconds, chassisSeconds, trackedSeconds, eligibleSeconds };
 }
 
 export async function recordEvent({ type, slackId = '', projectId = '', metadata = {} }) {
@@ -138,15 +212,7 @@ export async function recordEvent({ type, slackId = '', projectId = '', metadata
 export async function syncProjectTime(project, user) {
   const token = decryptSecret(config.appSecret, field(user, 'Hackatime Token'));
   const projectNames = String(field(project, 'Hackatime Projects')).split(',').map((value) => value.trim()).filter(Boolean);
-  const lapseSeconds = await selectedLapseSeconds(project, user, await lapseTimelapsesForUser(user));
-  if (!token || projectNames.length === 0) {
-    await updateRecord(table('projects'), project.id, {
-      'Tracked Seconds': lapseSeconds,
-      'Eligible Seconds': lapseSeconds,
-      'Last Synced At': now(),
-    });
-    return { synced: false, reason: token ? 'No Hackatime project names saved.' : 'Hackatime is not connected.', trackedSeconds: lapseSeconds, eligibleSeconds: lapseSeconds };
-  }
+  if (!token || projectNames.length === 0) return { synced: false, reason: token ? 'No Hackatime project names saved.' : 'Hackatime is not connected.' };
 
   const params = new URLSearchParams({
     features: 'projects',
@@ -159,12 +225,15 @@ export async function syncProjectTime(project, user) {
   const stats = await response.json();
   const trust = stats.trust_factor?.trust_level || 'unknown';
   const hackatimeSeconds = Number(stats.data?.total_seconds || 0);
-  // Hackatime is the complete coding-project total (not a ROSie-session
-  // subtotal), so README and other project work stay credited. Hardware work
-  // comes from explicitly attached Lapse recordings at session completion.
-  const trackedSeconds = hackatimeSeconds + lapseSeconds;
+  // Hackatime is a full configured-project total, never a ROSie-session
+  // subtotal. Hardware comes only from IDs attached to completed scraps.
+  const { pcbSeconds, chassisSeconds } = await hardwareTotals(project.id);
+  const trackedSeconds = hackatimeSeconds + pcbSeconds + chassisSeconds;
   const eligibleSeconds = trust === 'red' ? 0 : trackedSeconds;
   await updateRecord(table('projects'), project.id, {
+    'Hackatime Seconds': hackatimeSeconds,
+    'PCB Seconds': pcbSeconds,
+    'Chassis Seconds': chassisSeconds,
     'Tracked Seconds': trackedSeconds,
     'Eligible Seconds': eligibleSeconds,
     'Last Synced At': now(),
@@ -181,22 +250,15 @@ export async function syncProjectTime(project, user) {
 }
 
 export async function syncLapseEvidence(project, user) {
-  const projectNames = String(field(project, 'Hackatime Projects')).split(',').map((name) => name.trim()).filter(Boolean);
-  const token = decryptSecret(config.appSecret, field(user, 'Lapse Token'));
-  if (!token) return { synced: false, reason: 'Lapse is not connected.' };
-  const sessions = await listRecords(table('sessions'), { maxRecords: 100 });
-  const attachedUrls = new Set(sessions
-    .filter((session) => (field(session, 'Project', []) || []).includes(project.id))
-    .map((session) => field(session, 'Evidence URL'))
-    .filter(Boolean));
-  const matchingTimelapses = (await lapseTimelapsesForUser(user)).filter((timelapse) => attachedUrls.has(timelapse.playbackUrl) || projectNames.includes(timelapse.private?.hackatimeProject));
-  const urls = [...new Set(matchingTimelapses.map((timelapse) => timelapse.playbackUrl).filter(Boolean))];
+  const sessions = await sessionsForProject(project.id);
+  const completed = sessions.filter((session) => String(field(session, 'Session Status')).toLowerCase() === 'completed' && field(session, 'Lapse Timelapse ID'));
+  const urls = [...new Set(completed.map((session) => field(session, 'Evidence URL')).filter(Boolean))];
   await updateRecord(table('projects'), project.id, {
-    'Lapse Timelapses': matchingTimelapses.length,
+    'Lapse Timelapses': completed.length,
     'Lapse Evidence URLs': urls.join('\n'),
     'Last Lapse Synced At': now(),
   });
-  return { synced: true, count: matchingTimelapses.length, urls };
+  return { synced: true, count: completed.length, urls };
 }
 
 export async function listAdminOverview() {

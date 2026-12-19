@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isWaypointChannel, missionControlModal, onboardingBlocks, sessionModal } from '../lib/slack.mjs';
+import { isWaypointChannel, missionControlModal, onboardingBlocks, publicSessionBlocks, sessionModal, startSessionModal } from '../lib/slack.mjs';
 
 test('limits ROSie to channels whose names contain waypoint', () => {
   assert.equal(isWaypointChannel('waypoint-general'), true);
@@ -20,13 +20,15 @@ test('requires a private Lapse selection to finish PCB or chassis work', () => {
   const lapse = view.blocks.find((block) => block.block_id === 'lapse');
   assert.equal(lapse.optional, undefined);
   assert.equal(lapse.element.options[0].value, 'lapse-1');
-  assert.equal(view.private_metadata, JSON.stringify({ sessionId: 'recSession' }));
+  assert.equal(JSON.parse(view.private_metadata).sessionId, 'recSession');
 });
 
 test('gives every button in an actions block a unique action id', () => {
   const views = [
     onboardingBlocks({ authConnected: false, hackatimeConnected: false, lapseConnected: false, hasProject: false }),
     missionControlModal({ authConnected: false, hackatimeConnected: false, lapseConnected: false, hasProject: false, connectUrls: { auth: 'https://example.com/auth', hackatime: 'https://example.com/hackatime', lapse: 'https://example.com/lapse' } }).blocks,
+    startSessionModal().blocks,
+    publicSessionBlocks({ slackId: 'U123', robotName: 'Testbot', focus: 'pcb', goal: 'route the motor driver', sessionId: 'rec1' }),
   ];
   for (const blocks of views) {
     for (const block of blocks.filter((block) => block.type === 'actions')) {

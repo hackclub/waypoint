@@ -9,9 +9,10 @@ import { config, integrationStatus } from './config.mjs';
 import { sessionCompletionPrompt } from './lib/copy.mjs';
 import { readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { adminPage } from './lib/html.mjs';
-import { isWaypointChannel, linkAction, missionControlModal, noticeModal, onboardingBlocks, projectModal, sessionModal, sessionStartedModal, slack, value } from './lib/slack.mjs';
+import { isWaypointChannel, linkAction, loadingModal, missionControlModal, milestonesModal, noticeModal, onboardingModal, projectModal, publicSessionBlocks, selected, sessionModal, sessionStartedModal, slack, startSessionModal, value } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
+import { getParticipantState } from './lib/participant-state.mjs';
 
 const staticRoot = path.resolve(process.cwd(), 'website/dist');
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.xml': 'application/xml', '.json': 'application/json' };
@@ -35,6 +36,23 @@ async function rawBody(request) {
 }
 
 function form(raw) { return Object.fromEntries(new URLSearchParams(raw)); }
+
+function viewErrors(body) {
+  const callback = body.view?.callback_id;
+  if (callback === 'wp_start_session') {
+    const errors = {};
+    if (!['pcb', 'chassis', 'software'].includes(selected(body.view.state, 'focus'))) errors.focus = 'Choose what you are building.';
+    if (value(body.view.state, 'goal', 'value').trim().length < 4) errors.goal = 'Tell ROSie a short, meaningful plan.';
+    return errors;
+  }
+  if (callback === 'wp_session_finish') {
+    const errors = {};
+    if (!value(body.view.state, 'progress', 'value').trim()) errors.progress = 'Please leave a scrap for your build session.';
+    if (selected(body.view.state, 'lapse') === '' && body.view.blocks?.some((block) => block.block_id === 'lapse')) errors.lapse = 'Choose the Lapse recording for this hardware work.';
+    return errors;
+  }
+  return {};
+}
 
 function cookie(request, name) {
   const part = (request.headers.cookie || '').split(';').map((item) => item.trim()).find((item) => item.startsWith(`${name}=`));
@@ -76,30 +94,23 @@ function identity(profile) {
 
 function dashboardToken(userId) { return signedToken(config.appSecret, { type: 'admin', userId }, 60 * 60 * 8); }
 
-async function participant(slackId) {
-  const user = await store.getUserBySlack(slackId);
-  const projects = user ? await store.projectsForUser(user.id) : [];
-  return { user, projects };
-}
-
-function blocksFor(user, projects) {
-  return onboardingBlocks({ authConnected: Boolean(field(user, 'Hack Club ID')), hackatimeConnected: Boolean(field(user, 'Hackatime Token')), lapseConnected: Boolean(field(user, 'Lapse Token')), hasProject: projects.length > 0, npsUrl: config.npsUrl });
-}
-
 function connectionUrl(kind, slackId) {
   const state = signedToken(config.appSecret, { type: kind, slackId, ...(kind === 'lapse' && { codeVerifier: crypto.randomBytes(32).toString('base64url') }) }, 10 * 60);
   return kind === 'auth' ? authUrl(state) : kind === 'hackatime' ? hackatimeUrl(state) : absolute(`/lapse/connect?state=${encodeURIComponent(state)}`);
 }
 
-function missionControlFor(user, projects, slackId) {
-  return missionControlModal({
-    authConnected: Boolean(field(user, 'Hack Club ID')),
-    hackatimeConnected: Boolean(field(user, 'Hackatime Token')),
-    lapseConnected: Boolean(field(user, 'Lapse Token')),
-    hasProject: projects.length > 0,
-    npsUrl: config.npsUrl,
-    connectUrls: config.appSecret ? { auth: connectionUrl('auth', slackId), hackatime: connectionUrl('hackatime', slackId), lapse: connectionUrl('lapse', slackId) } : {},
-  });
+function viewForState(state, slackId) {
+  const connectUrls = config.appSecret ? { auth: connectionUrl('auth', slackId), hackatime: connectionUrl('hackatime', slackId), lapse: connectionUrl('lapse', slackId) } : {};
+  if (state.stage === 'BLOCKED') return noticeModal({ title: 'Waypoint access paused', text: 'your Waypoint access is paused. please contact the program team for help.' });
+  if (!['READY_TO_BUILD', 'ACTIVE_SESSION'].includes(state.stage)) return onboardingModal(state, { connectUrls, guidesUrl: config.guidesUrl });
+  return missionControlModal(state, { guidesUrl: config.guidesUrl, npsUrl: config.npsUrl });
+}
+
+async function refreshSurface(slackId, viewId = '') {
+  const state = await getParticipantState(slackId);
+  const view = viewForState(state, slackId);
+  if (viewId) await slack('views.update', { view_id: viewId, view });
+  return { state, view };
 }
 
 async function command(payload) {
@@ -150,6 +161,37 @@ async function showNotice(body, { title, text, buttons = [] }) {
   return sendEphemeral(body.channel?.id, body.user.id, text, buttons.length ? [{ type: 'actions', elements: buttons }] : undefined);
 }
 
+function guideFor(focus) {
+  return focus === 'pcb' ? `${config.guidesUrl.replace(/\/guides\/first-steps\/?$/, '')}/guides/pcb-guide` : focus === 'chassis' ? `${config.guidesUrl.replace(/\/guides\/first-steps\/?$/, '')}/guides/chassis-guide` : `${config.guidesUrl.replace(/\/guides\/first-steps\/?$/, '')}/guides/ros2-package-guide`;
+}
+
+function sessionPermalink(session) {
+  const channel = field(session, 'Slack Channel ID');
+  const ts = field(session, 'Slack Message TS');
+  return channel && ts ? `https://slack.com/archives/${encodeURIComponent(channel)}/p${String(ts).replace('.', '')}` : '';
+}
+
+async function publishSession(session, user, project) {
+  if (!config.slack.communityChannelId) throw new Error('SLACK_COMMUNITY_CHANNEL_ID is not configured. Ask an administrator to set the main Waypoint community channel.');
+  const focus = field(session, 'Focus');
+  const posted = await slack('chat.postMessage', {
+    channel: config.slack.communityChannelId,
+    text: `${field(project, 'Project Name')} ${focus} build session`,
+    blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(project, 'Project Name'), focus, goal: field(session, 'Goal'), guideUrl: guideFor(focus), lapseUrl: ['pcb', 'chassis'].includes(focus) ? config.lapseUrl : '', sessionId: session.id }),
+  });
+  return store.markSessionPublished(session.id, { channelId: posted.channel, messageTs: posted.ts });
+}
+
+async function finishModalFor(body, sessionId) {
+  const state = await getParticipantState(body.user.id);
+  const session = await store.getSession(sessionId || state.activeSession?.id);
+  if (!session || !(field(session, 'Participant', []) || []).includes(state.user?.id)) return showNotice(body, { title: 'That is not your session', text: "that's someone else's build session, frenn! only they can close it." });
+  const focus = String(field(session, 'Focus')).toLowerCase();
+  const recordings = ['pcb', 'chassis'].includes(focus) ? (await store.lapseTimelapsesForUser(state.user)).filter((recording) => recording.playbackUrl) : [];
+  if (['pcb', 'chassis'].includes(focus) && !recordings.length) return showNotice(body, { title: 'Add a Lapse recording', text: 'finish and publish a Lapse recording first, then come back to turn this work into a scrap. unlisted recordings work too.' });
+  return openModal(body, sessionModal({ session, lapseTimelapses: recordings, prompt: sessionCompletionPrompt() }));
+}
+
 async function openConnectLink(body, kind) {
   if (!config.appSecret) throw new Error('WAYPOINT_APP_SECRET is not configured');
   const ready = kind === 'auth' ? integrationStatus().auth : kind === 'hackatime' ? integrationStatus().hackatime : integrationStatus().lapse;
@@ -166,14 +208,57 @@ async function handleAction(body) {
   // menu. Slack represents private channels inconsistently in interaction
   // payloads (sometimes as "privategroup"), so rechecking here rejects valid
   // actions from Waypoint private channels.
-  const { user, projects } = await participant(body.user.id);
+  const participantState = await getParticipantState(body.user.id);
+  const { user, projects = [], project, activeSession } = participantState;
   const actionId = action.action_id.startsWith('wp_start_') ? 'wp_start' : action.action_id;
+  if (actionId === 'wp_begin_onboarding') return slack('views.update', { view_id: body.view.id, view: onboardingModal({ stage: 'NEEDS_AUTH' }, { connectUrls: { auth: connectionUrl('auth', body.user.id) }, guidesUrl: config.guidesUrl }) });
+  if (actionId === 'wp_refresh_state') return refreshSurface(body.user.id, inModal(body) ? body.view.id : '');
+  if (actionId === 'wp_open_start') {
+    if (participantState.stage !== 'READY_TO_BUILD') return showNotice(body, { title: 'Finish setup first', text: 'finish your Waypoint setup before starting a public build session.' });
+    return openModal(body, startSessionModal());
+  }
+  // Older App Home cards used category-specific actions. Route them through
+  // the goal-first public session flow instead of creating an orphan record.
+  if (actionId === 'wp_start') return openModal(body, startSessionModal());
+  if (actionId === 'wp_finish_session') return finishModalFor(body, action.value || activeSession?.id);
+  if (actionId === 'wp_recover_session') {
+    const session = await store.getSession(action.value);
+    if (!session || !(field(session, 'Participant', []) || []).includes(user?.id)) return showNotice(body, { title: 'That is not your session', text: "that's someone else's build session, frenn!" });
+    if (String(field(session, 'Session Status')).toLowerCase() === 'publish failed') return showNotice(body, { title: 'Public post needs help', text: 'ROSie could not confirm whether Slack created this session post, so it will not make a possible duplicate. You can finish or cancel this saved session, or ask the program team to recover it.' });
+    try {
+      await publishSession(session, user, project || await store.getProject(field(session, 'Project', [])[0]));
+      return refreshSurface(body.user.id, inModal(body) ? body.view.id : '');
+    } catch (error) {
+      await store.markSessionPublishFailed(session.id, error.message);
+      return showNotice(body, { title: 'Could not recover session', text: `${error.message}\n\nyour session is still saved. try recovery again after the channel setup is fixed, or cancel it.` });
+    }
+  }
+  if (actionId === 'wp_cancel_session') return showNotice(body, { title: 'Cancel this session?', text: 'your robot and any work recorded by Hackatime or Lapse will still be there.', buttons: [button('Keep building', 'wp_noop'), button('Cancel session', 'wp_confirm_cancel', action.value, 'danger')] });
+  if (actionId === 'wp_noop') return;
+  if (actionId === 'wp_confirm_cancel') {
+    const session = await store.getSession(action.value);
+    if (!session || !(field(session, 'Participant', []) || []).includes(user?.id)) return showNotice(body, { title: 'That is not your session', text: "that's someone else's build session, frenn!" });
+    const sessionProject = project || await store.getProject(field(session, 'Project', [])[0]);
+    await store.cancelSession(session.id);
+    if (field(session, 'Slack Channel ID') && field(session, 'Slack Message TS')) await slack('chat.update', { channel: field(session, 'Slack Channel ID'), ts: field(session, 'Slack Message TS'), text: 'Waypoint session cancelled', blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(sessionProject, 'Project Name'), focus: field(session, 'Focus'), goal: field(session, 'Goal'), sessionStatus: 'Cancelled', sessionId: session.id }) });
+    await publishHome(body.user.id);
+    return showNotice(body, { title: 'Session cancelled', text: 'all good - your tracked work and saved robot are still here.' });
+  }
+  if (actionId === 'wp_open_session_thread') return showNotice(body, { title: 'Your build thread', text: 'jump back into your public build session whenever you want!', buttons: [linkAction('Open session thread', 'wp_open_thread_link', sessionPermalink(activeSession))] });
+  if (actionId === 'wp_my_robot') return project ? showNotice(body, { title: field(project, 'Project Name'), text: `${field(project, 'Robot Description', 'your little robot is taking shape!')}\n\nPCB: ${field(project, 'PCB Status')}\nChassis: ${field(project, 'Chassis Status')}\nSoftware: ${field(project, 'Software Status')}`, buttons: [button('Edit robot', 'wp_edit_robot'), button('Update progress', 'wp_milestones')] }) : undefined;
+  if (actionId === 'wp_edit_robot' || actionId === 'wp_settings') return project ? openModal(body, projectModal(project)) : undefined;
+  if (actionId === 'wp_edit_tracking') return project ? openModal(body, projectModal(project)) : showNotice(body, { title: 'Create your robot first', text: 'give your robot a name first, then configure its Hackatime project.' });
+  if (actionId === 'wp_milestones') return project ? openModal(body, milestonesModal(project)) : undefined;
+  if (actionId === 'wp_my_scraps') {
+    const scraps = project ? (await store.sessionsForProject(project.id)).filter((session) => String(field(session, 'Session Status')).toLowerCase() === 'completed').slice(-10).reverse() : [];
+    return showNotice(body, { title: 'My scraps', text: scraps.length ? scraps.map((scrap) => `*${field(scrap, 'Focus')}* - ${field(scrap, 'Progress', 'saved scrap')}`).join('\n\n') : 'no scraps yet - go make something tiny or huge!' });
+  }
   switch (actionId) {
     case 'wp_connect_auth': return openConnectLink(body, 'auth');
     case 'wp_connect_hackatime': return openConnectLink(body, 'hackatime');
     case 'wp_connect_lapse': return openConnectLink(body, 'lapse');
     case 'wp_create_project':
-      if (!user) return showNotice(body, { title: 'Connect Hack Club', text: 'Connect Hack Club first, then create your robot project.' });
+      if (participantState.stage !== 'NEEDS_PROJECT') return showNotice(body, { title: 'Finish setup first', text: 'connect Hack Club, Hackatime, and Lapse before creating your robot.' });
       return openModal(body, projectModal());
     case 'wp_start': {
       if (!user || projects.length === 0) return showNotice(body, { title: 'Create your project', text: 'Create your robot project first so this session has somewhere to go.' });
@@ -229,44 +314,89 @@ async function handleAction(body) {
 async function handleView(body) {
   if (!store.isConfigured()) return;
   const callback = body.view?.callback_id;
-  const { user } = await participant(body.user.id);
+  const state = await getParticipantState(body.user.id);
+  const { user } = state;
   if (!user) return;
+  if (callback === 'wp_start_session') {
+    const focus = selected(body.view.state, 'focus');
+    const goal = value(body.view.state, 'goal', 'value').trim();
+    if (!['pcb', 'chassis', 'software'].includes(focus) || goal.length < 4) throw new Error('Choose PCB, chassis, or software and write a short goal before starting.');
+    if (state.stage !== 'READY_TO_BUILD' || !state.project) throw new Error('Finish Waypoint setup before starting a build session.');
+    return store.withParticipantLock(body.user.id, async () => {
+      const current = await getParticipantState(body.user.id);
+      if (current.activeSession) throw new Error('You already have an active build session. Finish, recover, or cancel it first.');
+      const session = await store.startSession({ user, project: current.project, focus, goal, operationId: crypto.randomUUID() });
+      try {
+        await publishSession(session, user, current.project);
+      } catch (error) {
+        await store.markSessionPublishFailed(session.id, error.message);
+        throw new Error(`I saved a recoverable session, but could not post it publicly: ${error.message}`);
+      }
+      await store.recordEvent({ type: 'session_started', slackId: body.user.id, projectId: current.project.id, metadata: { sessionId: session.id, focus } });
+      await publishHome(body.user.id);
+    });
+  }
   if (callback === 'wp_project_create') {
+    if (state.stage !== 'NEEDS_PROJECT') throw new Error('Finish the required account connections before creating a robot.');
     const project = await store.createProject({ user, name: value(body.view.state, 'name', 'value'), repoUrl: value(body.view.state, 'repo', 'value'), hackatimeProjects: value(body.view.state, 'hackatime', 'value') });
     await store.recordEvent({ type: 'project_created', slackId: body.user.id, projectId: project.id });
-    const refreshed = await participant(body.user.id);
-    if (body.view.root_view_id) await slack('views.update', { view_id: body.view.root_view_id, view: missionControlFor(refreshed.user, refreshed.projects, body.user.id) }).catch((error) => console.error('Unable to refresh Mission Control after project creation', error));
+    if (body.view.root_view_id) await refreshSurface(body.user.id, body.view.root_view_id).catch((error) => console.error('Unable to refresh Mission Control after project creation', error));
+    await publishHome(body.user.id);
+  }
+  if (callback === 'wp_project_edit') {
+    const metadata = JSON.parse(body.view.private_metadata || '{}');
+    const project = metadata.projectId ? await store.getProject(metadata.projectId) : null;
+    if (!project || !(field(project, 'Participant', []) || []).includes(user.id)) throw new Error('That robot is no longer available.');
+    await store.updateProject(project.id, { name: value(body.view.state, 'name', 'value'), description: value(body.view.state, 'description', 'value'), repoUrl: value(body.view.state, 'repo', 'value'), hackatimeProjects: value(body.view.state, 'hackatime', 'value') });
+    await publishHome(body.user.id);
+  }
+  if (callback === 'wp_milestones') {
+    const metadata = JSON.parse(body.view.private_metadata || '{}');
+    const project = metadata.projectId ? await store.getProject(metadata.projectId) : null;
+    if (!project || !(field(project, 'Participant', []) || []).includes(user.id)) throw new Error('That robot is no longer available.');
+    await store.updateProject(project.id, { pcbStatus: selected(body.view.state, 'pcb'), chassisStatus: selected(body.view.state, 'chassis'), softwareStatus: selected(body.view.state, 'software') });
     await publishHome(body.user.id);
   }
   if (callback === 'wp_session_finish') {
     const metadata = JSON.parse(body.view.private_metadata || '{}');
     const session = metadata.sessionId ? await store.getSession(metadata.sessionId) : null;
-    if (!session || !(field(session, 'Participant', []) || []).includes(user.id) || field(session, 'Finished At')) throw new Error('This session is no longer available to finish.');
+    if (!session || !(field(session, 'Participant', []) || []).includes(user.id) || String(field(session, 'Session Status')).toLowerCase() === 'completed') throw new Error('This session is no longer available to finish.');
     const projectId = field(session, 'Project', [])[0];
     const project = projectId ? await store.getProject(projectId) : null;
     if (!project) throw new Error('This session no longer has a robot project.');
     const focus = String(field(session, 'Focus')).toLowerCase();
     let evidenceUrl = value(body.view.state, 'evidence', 'value');
+    let lapseTimelapseId = '';
+    let lapseDurationSeconds = 0;
+    let lapseVisibility = '';
     if (['pcb', 'chassis'].includes(focus)) {
-      const lapseId = body.view.state.values?.lapse?.value?.selected_option?.value;
+      const lapseId = selected(body.view.state, 'lapse');
       const timelapse = (await store.lapseTimelapsesForUser(user)).find((candidate) => candidate.id === lapseId && candidate.playbackUrl);
       if (!timelapse) throw new Error('Choose one of your available Lapse recordings before finishing this session.');
+      if (await store.lapseRecordingClaimed(timelapse.id)) throw new Error('That Lapse recording is already attached to another completed scrap. Choose a different recording.');
       evidenceUrl = timelapse.playbackUrl;
+      lapseTimelapseId = timelapse.id;
+      lapseDurationSeconds = Number(timelapse.duration || 0);
+      lapseVisibility = String(timelapse.visibility || 'UNLISTED');
     }
-    await store.finishSession({ sessionId: session.id, progress: value(body.view.state, 'progress', 'value'), evidenceUrl });
+    await store.finishSession({ sessionId: session.id, progress: value(body.view.state, 'progress', 'value'), evidenceUrl, lapseTimelapseId, lapseDurationSeconds, lapseVisibility });
+    const hardware = await store.syncHardwareTracking(project, user).catch((error) => ({ error: error.message }));
     const sync = await store.syncProjectTime(project, user).catch((error) => ({ error: error.message }));
     await store.syncLapseEvidence(project, user).catch((error) => ({ error: error.message }));
-    await store.recordEvent({ type: 'session_logged', slackId: body.user.id, projectId: project.id, metadata: sync.error ? { trackingSyncError: sync.error } : {} });
-    const refreshed = await participant(body.user.id);
-    if (body.view.root_view_id) await slack('views.update', { view_id: body.view.root_view_id, view: missionControlFor(refreshed.user, refreshed.projects, body.user.id) }).catch((error) => console.error('Unable to refresh Mission Control after session completion', error));
+    if (field(session, 'Slack Channel ID') && field(session, 'Slack Message TS')) {
+      await slack('chat.update', { channel: field(session, 'Slack Channel ID'), ts: field(session, 'Slack Message TS'), text: 'Waypoint session completed', blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(project, 'Project Name'), focus, goal: field(session, 'Goal'), sessionStatus: 'Completed', sessionId: session.id }) });
+      await slack('chat.postMessage', { channel: field(session, 'Slack Channel ID'), thread_ts: field(session, 'Slack Message TS'), text: `<@${field(user, 'Slack ID')}> finished building!!\n${value(body.view.state, 'progress', 'value')}` });
+    }
+    await store.recordEvent({ type: 'session_logged', slackId: body.user.id, projectId: project.id, metadata: { ...(sync.error && { trackingSyncError: sync.error }), ...(hardware.error && { hardwareSyncError: hardware.error }) } });
+    if (body.view.root_view_id) await refreshSurface(body.user.id, body.view.root_view_id).catch((error) => console.error('Unable to refresh Mission Control after session completion', error));
     await publishHome(body.user.id);
   }
 }
 
 async function publishHome(slackId) {
   if (!store.isConfigured() || !integrationStatus().slack) return;
-  const { user, projects } = await participant(slackId);
-  await slack('views.publish', { user_id: slackId, view: { type: 'home', blocks: blocksFor(user, projects) } });
+  const { view } = await refreshSurface(slackId);
+  await slack('views.publish', { user_id: slackId, view: { type: 'home', blocks: view.blocks } });
 }
 
 async function handleAuthCallback(url, response) {
@@ -415,29 +545,34 @@ async function handler(request, response) {
       if (url.pathname === '/slack/commands') {
         console.info('Accepted Slack slash command');
         const payload = form(raw);
-        const menu = await command(payload);
-        // Some Slack clients reject rich Block Kit as the direct slash-command
-        // response even though they accept the identical payload through the Web
-        // API. Acknowledge first, then post the menu through the channel-aware
-        // endpoint. This also keeps the command below Slack's three-second limit.
-        if (!menu.blocks) return json(response, 200, menu);
-        // An empty 200 acknowledges the command without Slack rendering its
-        // generic app identity. The following ephemeral message is authored by
-        // ROSie and therefore uses its configured display name and icon.
+        if (!isWaypointChannel({ id: payload.channel_id, name: payload.channel_name })) return json(response, 200, { response_type: 'ephemeral', text: 'ROSie only works in an allowed Waypoint channel.' });
+        if (!store.isConfigured()) return json(response, 200, { response_type: 'ephemeral', text: 'Waypoint is still being configured. An administrator needs to connect Airtable first.' });
         send(response, 200);
-        void slack('views.open', { trigger_id: payload.trigger_id, view: menu.view })
-          .catch((error) => {
-            console.error('Unable to open Waypoint mission control', error);
-            return sendEphemeral(payload.channel_id, payload.user_id, menu.text, menu.blocks);
+        void slack('views.open', { trigger_id: payload.trigger_id, view: loadingModal() })
+          .then(async (opened) => {
+            try { await refreshSurface(payload.user_id, opened.view.id); }
+            catch (error) { console.error('Unable to load Waypoint', error); await slack('views.update', { view_id: opened.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'i could not load your Waypoint data right now. please try `/waypoint` again in a moment.' }) }); }
           })
-          .catch((error) => console.error('Unable to post Waypoint command menu', error));
+          .catch((error) => sendEphemeral(payload.channel_id, payload.user_id, 'ROSie could not open Mission Control. Please try `/waypoint` again.').catch(() => console.error('Unable to deliver Slack fallback', error)));
         return;
       }
       if (url.pathname === '/slack/interactions') {
         const body = JSON.parse(form(raw).payload || '{}');
+        if (body.type === 'view_submission') {
+          const errors = viewErrors(body);
+          if (Object.keys(errors).length) return json(response, 200, { response_action: 'errors', errors });
+          json(response, 200, {});
+          void handleView(body).catch(async (error) => {
+            console.error('Waypoint view submission failed', error);
+            if (body.view?.root_view_id) await slack('views.update', { view_id: body.view.root_view_id, view: noticeModal({ title: 'ROSie got stuck', text: `${error.message || 'Something went wrong.'}\n\nyour saved work is still safe. open /waypoint to recover or try again.` }) }).catch(console.error);
+          });
+          return;
+        }
         json(response, 200, {});
-        if (body.type === 'block_actions') void handleAction(body).catch(console.error);
-        if (body.type === 'view_submission') void handleView(body).catch(console.error);
+        if (body.type === 'block_actions') void handleAction(body).catch(async (error) => {
+          console.error('Waypoint action failed', error);
+          if (body.view?.type === 'modal') await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'ROSie got stuck', text: `${error.message || 'Something went wrong.'}\n\nplease try again, or run /waypoint to recover.` }) }).catch(console.error);
+        });
         return;
       }
       const body = JSON.parse(raw);

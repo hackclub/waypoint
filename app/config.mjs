@@ -20,6 +20,8 @@ export const config = {
   slack: {
     signingSecret: optional('SLACK_SIGNING_SECRET'),
     botToken: optional('SLACK_BOT_TOKEN'),
+    communityChannelId: optional('SLACK_COMMUNITY_CHANNEL_ID'),
+    allowedChannelIds: new Set(optional('SLACK_ALLOWED_CHANNEL_IDS').split(',').map((id) => id.trim()).filter(Boolean)),
   },
   airtable: {
     token: optional('AIRTABLE_TOKEN'),
