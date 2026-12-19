@@ -11,13 +11,18 @@ export async function getParticipantState(slackId) {
   const completedScraps = project ? (await store.sessionsForProject(project.id)).filter((session) => String(field(session, 'Session Status')).toLowerCase() === 'completed').length : 0;
   const programStatus = String(field(user, 'Program Status'));
   let stage = 'READY_TO_BUILD';
-  if (programStatus.startsWith('Banned')) stage = 'BLOCKED';
+  if (programStatus.startsWith('Banned') || programStatus.startsWith('Paused')) stage = 'BLOCKED';
+  // A first Slack interaction deliberately has no account data yet. Keep it
+  // distinct from an interrupted/revoked account connection so ROSie can
+  // greet the participant once, then resume the exact missing step later.
+  else if (!field(user, 'Hack Club ID') && field(user, 'Onboarding Stage') === 'NEW') stage = 'NEW';
   else if (!field(user, 'Hack Club ID')) stage = 'NEEDS_AUTH';
-  else if (field(user, 'Eligibility') && !['Eligible', 'Pending eligibility check', 'Pending'].includes(field(user, 'Eligibility'))) stage = 'ELIGIBILITY_PENDING';
+  // Pending is not eligibility. The program team (or the authoritative Auth
+  // claim) must resolve it before the participant can begin Waypoint.
+  else if (field(user, 'Eligibility') !== 'Eligible') stage = 'ELIGIBILITY_PENDING';
   else if (!field(user, 'Hackatime Token')) stage = 'NEEDS_HACKATIME';
   else if (!field(user, 'Lapse Token')) stage = 'NEEDS_LAPSE';
   else if (!project) stage = 'NEEDS_PROJECT';
-  else if (!field(project, 'Hackatime Projects')) stage = 'NEEDS_TRACKING_SETUP';
   else if (activeSession) stage = 'ACTIVE_SESSION';
   return { stage, user, projects, project, activeSession, completedScraps };
 }

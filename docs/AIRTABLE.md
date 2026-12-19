@@ -6,7 +6,7 @@ Create the following tables exactly (or provide their names via the `AIRTABLE_*_
 
 | Table | Fields |
 | --- | --- |
-| `Waypoint Users` | Slack ID, Hack Club ID, Email, Name, Eligibility, Program Status, Hackatime Token, Hackatime User ID, Hackatime Trust, Lapse Token, Joined At, Last Reminder At |
+| `Waypoint Users` | Slack ID, Hack Club ID, Email, Name, Eligibility, Program Status, Hackatime Token, Hackatime User ID, Hackatime Trust, Lapse Token, Joined At, First Seen At, Onboarding Stage, Last Onboarding Activity At, Onboarding Completed At, Last Reminder At |
 | `Waypoint Projects` | Project Name, Participant, Robot Description, Repo URL, Hackatime Projects, PCB Status, Chassis Status, Software Status, Status, Hackatime Seconds, PCB Seconds, Chassis Seconds, Tracked Seconds, Eligible Seconds, Approved Seconds, Last Synced At, Hackatime Trust, Lapse Timelapses, Lapse Evidence URLs, Last Lapse Synced At, Reviewer Feedback, Reviewer Justification, Reviewed At, Created At |
 | `Waypoint Sessions` | Project, Participant, Focus, Goal, Session Status, Started At, Finished At, Cancelled At, Progress, Evidence URL, Lapse Timelapse ID, Lapse Duration Seconds, Lapse Visibility, Slack Channel ID, Slack Message TS, Slack Completion Message TS, Operation ID, Publish Error, Tracking Guidance |
 | `Waypoint Submissions` | Optional internal mirror for Fillout notification data. It is not the standard YSWS submission table. |
@@ -21,4 +21,10 @@ Keep the official YSWS Project Submissions component and its linked Unified DB c
 
 Before deploying the public-session redesign, add the new fields above. Use Number fields for `Hackatime Seconds`, `PCB Seconds`, `Chassis Seconds`, and `Lapse Duration Seconds`; use single-line text for Slack IDs/timestamps, operation IDs, recording IDs, and status; use long text for `Goal`, `Progress`, and `Publish Error`.
 
-No existing records are deleted or rewritten. Old sessions without `Session Status` or Slack references are treated as legacy active sessions and surfaced privately to their owner with **Recover public session**, **Finish legacy session**, or **Cancel session** controls.
+No existing records are deleted or rewritten. Old sessions without `Session Status` or Slack references are treated as legacy active sessions and surfaced privately to their owner with **Recover public post**, **Finish building**, or **Cancel session** controls.
+
+## Onboarding migration
+
+Add the four user fields `First Seen At`, `Onboarding Stage`, `Last Onboarding Activity At`, and `Onboarding Completed At`. They allow Waypoint to retain only a Slack identity when someone opens ROSie for the first time, then resume the exact required connection step after they close Slack. They do not create a second participant record or store OAuth credentials outside the existing encrypted provider-token fields.
+
+`Hackatime Projects` is now JSON text containing the selected, provider-returned project names (for example `["robot-firmware","robot-bringup"]`). Existing comma-separated values remain readable during migration. Do not edit provider-reported time totals to make a review decision; use `Approved Seconds` for the human decision.

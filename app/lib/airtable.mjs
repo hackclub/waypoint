@@ -14,13 +14,10 @@ function urlFor(table, recordId = '') {
   return `${apiRoot}/${encodeURIComponent(config.airtable.baseId)}/${encodeURIComponent(table)}${recordId ? `/${recordId}` : ''}`;
 }
 
-// The schema bootstrapper used in early Waypoint bases created every ordinary
-// field as text. Airtable accepts strings for text fields but requires a real
-// number for number fields. Sending a numeric string with typecast enabled is
-// compatible with both layouts while an administrator converts old columns.
-function writeFields(fields) {
-  return Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, typeof value === 'number' ? String(value) : value]));
-}
+// Airtable number columns require JSON numbers. `typecast` helps with select
+// values but does not turn an arbitrary numeric string into a valid Number
+// field value, so preserve the caller's numeric type here.
+function writeFields(fields) { return fields; }
 
 async function request(url, options = {}) {
   assertReady();

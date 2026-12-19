@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isWaypointChannel, missionControlModal, onboardingBlocks, publicSessionBlocks, sessionModal, startSessionModal } from '../lib/slack.mjs';
+import { blockKitPreviews, duration, isWaypointChannel, missionControlModal, onboardingBlocks, publicSessionBlocks, sessionModal, startSessionModal, trackingModal } from '../lib/slack.mjs';
 
 test('limits ROSie to channels whose names contain waypoint', () => {
   assert.equal(isWaypointChannel('waypoint-general'), true);
@@ -19,7 +19,7 @@ test('requires a private Lapse selection to finish PCB or chassis work', () => {
   });
   const lapse = view.blocks.find((block) => block.block_id === 'lapse');
   assert.equal(lapse.optional, undefined);
-  assert.equal(lapse.element.options[0].value, 'lapse-1');
+  assert.equal(lapse.element.type, 'external_select');
   assert.equal(JSON.parse(view.private_metadata).sessionId, 'recSession');
 });
 
@@ -36,4 +36,15 @@ test('gives every button in an actions block a unique action id', () => {
       assert.equal(new Set(ids).size, ids.length);
     }
   }
+});
+
+test('uses compact hours and minutes and exposes every major screen as a preview', () => {
+  assert.equal(duration(5400), '1h 30m');
+  for (const name of ['onboarding', 'missionControl', 'activeSession', 'startSession', 'finishScrap', 'robot', 'progress', 'scraps', 'settings', 'tracking', 'started', 'saved', 'cancellation', 'publicSession']) assert.ok(blockKitPreviews[name], `${name} preview`);
+});
+
+test('Hackatime linking uses Slack external selection rather than free text', () => {
+  const element = trackingModal({ id: 'recProject', fields: { 'Hackatime Projects': '["firmware"]' } }).blocks.find((block) => block.block_id === 'projects').element;
+  assert.equal(element.type, 'multi_external_select');
+  assert.equal(element.initial_options[0].value, 'firmware');
 });

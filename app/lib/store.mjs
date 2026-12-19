@@ -36,6 +36,30 @@ export async function getUserBySlack(slackId) {
   return findOne('users', 'Slack ID', slackId);
 }
 
+// This deliberately stores only the Slack identity needed to resume
+// onboarding. It means the operations funnel includes people who opened
+// ROSie but have not authenticated yet.
+export async function ensureOnboardingUser({ slackId, name = '' }) {
+  const existing = await getUserBySlack(slackId);
+  if (existing) return existing;
+  return createRecord(table('users'), {
+    'Slack ID': slackId,
+    ...(name && { Name: name }),
+    'Joined At': now(),
+    'First Seen At': now(),
+    'Last Onboarding Activity At': now(),
+    'Onboarding Stage': 'NEW',
+  });
+}
+
+export async function updateOnboarding(userId, stage, extra = {}) {
+  return updateRecord(table('users'), userId, {
+    'Onboarding Stage': stage,
+    'Last Onboarding Activity At': now(),
+    ...extra,
+  });
+}
+
 export async function getUser(userId) {
   return getRecord(table('users'), userId);
 }
@@ -51,9 +75,24 @@ export async function upsertUserFromSlack({ slackId, name = '', email = '', hack
     ...(hackatimeUserId && { 'Hackatime User ID': hackatimeUserId }),
     ...(hackatimeToken !== undefined && { 'Hackatime Token': encryptSecret(config.appSecret, hackatimeToken) }),
     ...(lapseToken !== undefined && { 'Lapse Token': encryptSecret(config.appSecret, lapseToken) }),
-    ...(existing ? {} : { 'Joined At': now() }),
+    ...(existing ? {} : { 'Joined At': now(), 'First Seen At': now() }),
   };
   return existing ? updateRecord(table('users'), existing.id, fields) : createRecord(table('users'), fields);
+}
+
+export async function disconnectProvider(userId, provider) {
+  const column = provider === 'hackatime' ? 'Hackatime Token' : provider === 'lapse' ? 'Lapse Token' : provider === 'auth' ? 'Hack Club ID' : '';
+  if (!column) throw new Error('Unknown account connection.');
+  const fields = {
+    [column]: '',
+    'Last Onboarding Activity At': now(),
+    'Onboarding Stage': provider === 'auth' ? 'NEEDS_AUTH' : provider === 'hackatime' ? 'NEEDS_HACKATIME' : 'NEEDS_LAPSE',
+  };
+  if (provider === 'auth') {
+    fields.Email = '';
+    fields.Eligibility = '';
+  }
+  return updateRecord(table('users'), userId, fields);
 }
 
 export async function createProject({ user, name, repoUrl, hackatimeProjects }) {
@@ -91,6 +130,24 @@ export async function updateProject(projectId, { name, description, repoUrl, hac
     ...(chassisStatus !== undefined && { 'Chassis Status': chassisStatus }),
     ...(softwareStatus !== undefined && { 'Software Status': softwareStatus }),
   });
+}
+
+export function configuredHackatimeProjects(project) {
+  const raw = String(field(project, 'Hackatime Projects') || '').trim();
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item) => typeof item === 'string' && item.trim()) : [];
+  } catch { return raw.split(',').map((name) => name.trim()).filter(Boolean); }
+}
+
+export async function hackatimeProjectsForUser(user) {
+  const token = decryptSecret(config.appSecret, field(user, 'Hackatime Token'));
+  if (!token) throw new Error('Hackatime is not connected.');
+  const response = await fetch('https://hackatime.hackclub.com/api/v1/authenticated/projects?include_archived=true', { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error(`Hackatime ${response.status}`);
+  const body = await response.json();
+  return Array.isArray(body.projects) ? body.projects.slice().sort((a, b) => Date.parse(b.most_recent_heartbeat || 0) - Date.parse(a.most_recent_heartbeat || 0)) : [];
 }
 
 export async function startSession({ user, project, focus, goal, operationId }) {
@@ -211,7 +268,7 @@ export async function recordEvent({ type, slackId = '', projectId = '', metadata
 
 export async function syncProjectTime(project, user) {
   const token = decryptSecret(config.appSecret, field(user, 'Hackatime Token'));
-  const projectNames = String(field(project, 'Hackatime Projects')).split(',').map((value) => value.trim()).filter(Boolean);
+  const projectNames = configuredHackatimeProjects(project);
   if (!token || projectNames.length === 0) return { synced: false, reason: token ? 'No Hackatime project names saved.' : 'Hackatime is not connected.' };
 
   const params = new URLSearchParams({
@@ -263,12 +320,12 @@ export async function syncLapseEvidence(project, user) {
 
 export async function listAdminOverview() {
   const [users, projects, sessions, submissions, fulfillments, events] = await Promise.all([
-    listRecords(table('users'), { maxRecords: 100 }),
-    listRecords(table('projects'), { maxRecords: 100 }),
-    listRecords(table('sessions'), { maxRecords: 100 }),
-    listRecords(table('submissions'), { maxRecords: 100 }),
-    listRecords(table('fulfillments'), { maxRecords: 100 }),
-    listRecords(table('events'), { maxRecords: 100 }),
+    listRecords(table('users'), { maxRecords: 10_000 }),
+    listRecords(table('projects'), { maxRecords: 10_000 }),
+    listRecords(table('sessions'), { maxRecords: 10_000 }),
+    listRecords(table('submissions'), { maxRecords: 10_000 }),
+    listRecords(table('fulfillments'), { maxRecords: 10_000 }),
+    listRecords(table('events'), { maxRecords: 10_000 }),
   ]);
   return { users, projects, sessions, submissions, fulfillments, events };
 }

@@ -2,9 +2,9 @@
 
 Create one slash command and one interaction surface:
 
-- `/waypoint` → `https://waypoint.hackclub.com/slack/commands`
-- Interactivity & Shortcuts request URL → `https://waypoint.hackclub.com/slack/interactions`
-- Event Subscriptions request URL → `https://waypoint.hackclub.com/slack/events`; subscribe to `app_home_opened`.
+- `/waypoint` → `https://api.waypoint.hackclub.com/slack/commands`
+- Interactivity & Shortcuts request URL → `https://api.waypoint.hackclub.com/slack/interactions`
+- Event Subscriptions request URL → `https://api.waypoint.hackclub.com/slack/events`; subscribe to `app_home_opened`.
 
 Set `SLACK_COMMUNITY_CHANNEL_ID` to the channel ID of the real `#waypoint` community channel and invite ROSie to it. Every build session is posted there, even if it starts from App Home or an allowed testing channel. `SLACK_ALLOWED_CHANNEL_IDS` is an optional comma-separated list of command/testing channels. When either variable is set, channel IDs are authoritative; the old name-substring fallback is only for local migration/testing.
 
@@ -14,4 +14,4 @@ Minimum bot scopes: `chat:write`, `commands`, and `users:read` only if you choos
 
 Slack calls are HMAC-verified against the raw request body and rejected if older than five minutes. The service does not send proactive messages, grants, or fulfillment actions.
 
-When `LAPSE_CLIENT_ID` is configured, the same Home/onboarding surface offers a read-only Lapse connection. Waypoint requests only `timelapse:read` and `user:read`, then retrieves the participant's public or unlisted timelapses associated with their configured Hackatime project name. The Lapse token expires; reconnecting is expected when a later sync says it has expired.
+External-select suggestions use the same Interactivity URL; no extra Slack endpoint or history scope is needed. The Lapse picker searches all participant-owned published public and unlisted recordings, including recordings beyond the first 100. Waypoint requests only `timelapse:read` and `user:read`. The Lapse token expires; reconnecting is expected when a later sync says it has expired.
