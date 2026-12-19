@@ -342,8 +342,23 @@ async function handler(request, response) {
     }
     if (request.method === 'POST' && ['/slack/commands', '/slack/interactions', '/slack/events'].includes(url.pathname)) {
       const raw = await rawBody(request);
-      if (!verifySlackSignature({ signingSecret: config.slack.signingSecret, timestamp: request.headers['x-slack-request-timestamp'], signature: request.headers['x-slack-signature'], rawBody: raw })) return send(response, 401, 'Invalid Slack signature');
-      if (url.pathname === '/slack/commands') return json(response, 200, await command(form(raw)));
+      const validSignature = verifySlackSignature({ signingSecret: config.slack.signingSecret, timestamp: request.headers['x-slack-request-timestamp'], signature: request.headers['x-slack-signature'], rawBody: raw });
+      if (!validSignature) {
+        // Keep the signature and request body private. These small diagnostics
+        // distinguish a Slack configuration mismatch from an application error.
+        console.warn('Rejected Slack request signature', {
+          path: url.pathname,
+          signingSecretConfigured: Boolean(config.slack.signingSecret),
+          timestampPresent: Boolean(request.headers['x-slack-request-timestamp']),
+          signaturePresent: Boolean(request.headers['x-slack-signature']),
+          bodyBytes: Buffer.byteLength(raw),
+        });
+        return send(response, 401, 'Invalid Slack signature');
+      }
+      if (url.pathname === '/slack/commands') {
+        console.info('Accepted Slack slash command');
+        return json(response, 200, await command(form(raw)));
+      }
       if (url.pathname === '/slack/interactions') {
         const body = JSON.parse(form(raw).payload || '{}');
         json(response, 200, {});
