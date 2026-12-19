@@ -41,7 +41,11 @@ async function request(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 
-const field = (name) => ({ name, type: 'singleLineText' });
+const numberFields = new Set(['Tracked Seconds', 'Eligible Seconds', 'Approved Seconds', 'Lapse Timelapses']);
+const field = (name) => ({
+  name,
+  type: numberFields.has(name) ? 'number' : 'singleLineText',
+});
 const print = (message) => process.stdout.write(`${message}\n`);
 
 let current = await request('/tables');

@@ -14,6 +14,14 @@ function urlFor(table, recordId = '') {
   return `${apiRoot}/${encodeURIComponent(config.airtable.baseId)}/${encodeURIComponent(table)}${recordId ? `/${recordId}` : ''}`;
 }
 
+// The schema bootstrapper used in early Waypoint bases created every ordinary
+// field as text. Airtable accepts strings for text fields but requires a real
+// number for number fields. Sending a numeric string with typecast enabled is
+// compatible with both layouts while an administrator converts old columns.
+function writeFields(fields) {
+  return Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, typeof value === 'number' ? String(value) : value]));
+}
+
 async function request(url, options = {}) {
   assertReady();
   const response = await fetch(url, {
@@ -47,11 +55,11 @@ export async function getRecord(table, recordId) {
 }
 
 export async function createRecord(table, fields) {
-  return request(urlFor(table), { method: 'POST', body: JSON.stringify({ fields }) });
+  return request(`${urlFor(table)}?typecast=true`, { method: 'POST', body: JSON.stringify({ fields: writeFields(fields) }) });
 }
 
 export async function updateRecord(table, recordId, fields) {
-  return request(urlFor(table, recordId), { method: 'PATCH', body: JSON.stringify({ fields }) });
+  return request(`${urlFor(table, recordId)}?typecast=true`, { method: 'PATCH', body: JSON.stringify({ fields: writeFields(fields) }) });
 }
 
 export function field(record, name, fallback = '') {

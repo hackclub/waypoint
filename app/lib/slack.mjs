@@ -60,10 +60,33 @@ export function missionControlModal({ authConnected, hackatimeConnected, lapseCo
       ...(setup.length ? [{ type: 'actions', elements: setup }] : []),
       { type: 'divider' },
       { type: 'actions', elements: [button('Start PCB work', 'wp_start_pcb', 'pcb'), button('Start chassis work', 'wp_start_chassis', 'chassis'), button('Start software work', 'wp_start_software', 'software')] },
-      { type: 'actions', elements: [button('My progress', 'wp_status'), button('Finish a session', 'wp_finish_session'), button('Submit robot', 'wp_submit'), ...(npsUrl ? [button('Share feedback', 'wp_nps')] : [])] },
+      { type: 'actions', elements: [button('My progress', 'wp_status'), button('Finish a session', 'wp_finish_session'), button('Submit robot', 'wp_submit'), ...(npsUrl ? [button('Share feedback', 'wp_nps')] : []), button('Refresh', 'wp_refresh_mission_control')] },
     ],
   };
 }
+
+export function noticeModal({ title, text, buttons = [] }) {
+  return {
+    type: 'modal',
+    callback_id: 'wp_notice',
+    title: { type: 'plain_text', text: title.slice(0, 24) },
+    close: { type: 'plain_text', text: 'Close' },
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: text.slice(0, 2900) } },
+      ...(buttons.length ? [{ type: 'actions', elements: buttons }] : []),
+    ],
+  };
+}
+
+export function sessionStartedModal({ focus, tracking, guideUrl, lapseUrl }) {
+  return noticeModal({
+    title: 'Session started',
+    text: `*${focus.toUpperCase()} session started*\n${tracking}`,
+    buttons: [linkButton('Open relevant guide', 'wp_open_guide', guideUrl), linkButton('Open Lapse', 'wp_open_lapse', lapseUrl)],
+  });
+}
+
+export const linkAction = linkButton;
 
 export function projectModal() {
   return {

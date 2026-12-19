@@ -52,9 +52,6 @@ export async function createProject({ user, name, repoUrl, hackatimeProjects }) 
     'Chassis Status': 'Not started',
     'Software Status': 'Not started',
     Status: 'Active',
-    'Tracked Seconds': 0,
-    'Eligible Seconds': 0,
-    'Approved Seconds': 0,
     'Created At': now(),
   });
 }

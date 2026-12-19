@@ -12,6 +12,7 @@ const expected = {
   [process.env.AIRTABLE_FULFILLMENTS_TABLE || 'Waypoint Fulfillments']: ['Project', 'Kit', 'PCB Grant', 'Chassis Print', 'Shipping State', 'Tracking Number', 'Notes'],
   [process.env.AIRTABLE_EVENTS_TABLE || 'Waypoint Events']: ['Type', 'Slack ID', 'Project', 'Occurred At', 'Metadata'],
 };
+const numberFields = new Set(['Tracked Seconds', 'Eligible Seconds', 'Approved Seconds', 'Lapse Timelapses']);
 
 const response = await fetch(`https://api.airtable.com/v0/meta/bases/${baseId}/tables`, { headers: { Authorization: `Bearer ${token}` } });
 if (!response.ok) throw new Error(`Airtable metadata API returned ${response.status}: ${(await response.text()).slice(0, 500)}`);
@@ -20,7 +21,11 @@ const missing = [];
 for (const [tableName, fields] of Object.entries(expected)) {
   const table = actual.tables.find((candidate) => candidate.name === tableName);
   if (!table) { missing.push(`table: ${tableName}`); continue; }
-  for (const name of fields) if (!table.fields.some((candidate) => candidate.name === name)) missing.push(`${tableName}.${name}`);
+  for (const name of fields) {
+    const actualField = table.fields.find((candidate) => candidate.name === name);
+    if (!actualField) missing.push(`${tableName}.${name}`);
+    else if (numberFields.has(name) && !['number', 'singleLineText'].includes(actualField.type)) missing.push(`${tableName}.${name} must be a number field (or legacy single-line text)`);
+  }
 }
 if (missing.length) {
   console.error('Missing Airtable schema entries:\n' + missing.map((entry) => `- ${entry}`).join('\n'));
