@@ -38,7 +38,7 @@ test('attributes selected Hackatime projects on one timeline instead of summing 
 test('does not credit Lapse-originated heartbeats as firmware', () => {
   const heartbeats = [
     { id: 'a', time: 0, project: 'firmware' },
-    { id: 'b', time: 90, project: 'firmware', source_type: 'lapse' },
+    { id: 'b', time: 90, project: 'firmware', editor: 'Lapse' },
     { id: 'c', time: 180, project: 'firmware' },
   ];
   assert.deepEqual(hackatimeTimelineSeconds(heartbeats, ['firmware']), { seconds: 90, lapseSeconds: 90 });

@@ -187,7 +187,11 @@ export function hackatimeTimelineSeconds(heartbeats, configuredProjects) {
     // Lapse may mirror a hardware recording into a linked Hackatime project.
     // Hardware evidence is credited only through its completed Lapse session,
     // never as firmware time.
-    if (String(heartbeat.source_type || '').toLowerCase().includes('lapse')) {
+    // Lapse has identified its heartbeats through both source_type and editor
+    // metadata over time.  Keep that hardware evidence out of firmware totals.
+    const isLapse = [heartbeat.source_type, heartbeat.editor, heartbeat.user_agent]
+      .some((value) => String(value || '').toLowerCase().includes('lapse'));
+    if (isLapse) {
       lapseSeconds += duration;
       continue;
     }
