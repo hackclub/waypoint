@@ -18,6 +18,7 @@ export async function slack(method, body) {
 }
 
 const button = (text, action_id, value = undefined) => ({ type: 'button', text: { type: 'plain_text', text }, action_id, ...(value ? { value } : {}) });
+const linkButton = (text, action_id, url) => ({ type: 'button', text: { type: 'plain_text', text }, action_id, url });
 
 // Slash-command payloads include `channel_name`; interaction payloads provide a
 // channel object with `name`. Keep ROSie inside the program's dedicated channels
@@ -40,6 +41,28 @@ export function onboardingBlocks({ authConnected, hackatimeConnected, lapseConne
     { type: 'actions', elements: [button('Start PCB work', 'wp_start_pcb', 'pcb'), button('Start chassis work', 'wp_start_chassis', 'chassis'), button('Start software work', 'wp_start_software', 'software')] },
     { type: 'actions', elements: [button('My progress', 'wp_status'), button('Finish a session', 'wp_finish_session'), button('Submit robot', 'wp_submit'), ...(npsUrl ? [button('Share feedback', 'wp_nps')] : [])] },
   ];
+}
+
+export function missionControlModal({ authConnected, hackatimeConnected, lapseConnected, hasProject, npsUrl, connectUrls = {} }) {
+  const setup = [];
+  if (!authConnected && connectUrls.auth) setup.push(linkButton('Connect Hack Club', 'wp_open_auth', connectUrls.auth));
+  if (!hackatimeConnected && connectUrls.hackatime) setup.push(linkButton('Connect Hackatime', 'wp_open_hackatime', connectUrls.hackatime));
+  if (!lapseConnected && connectUrls.lapse) setup.push(linkButton('Connect Lapse', 'wp_open_lapse_connect', connectUrls.lapse));
+  if (!hasProject) setup.push(button('Create robot project', 'wp_create_project'));
+  return {
+    type: 'modal',
+    callback_id: 'wp_mission_control',
+    title: { type: 'plain_text', text: 'Waypoint' },
+    close: { type: 'plain_text', text: 'Close' },
+    blocks: [
+      { type: 'header', text: { type: 'plain_text', text: 'Waypoint mission control' } },
+      { type: 'section', text: { type: 'mrkdwn', text: hasProject ? 'Pick a part of your robot to work on, or check your progress.' : 'Connect your accounts, create your robot project, then I’ll keep the next step close by.' } },
+      ...(setup.length ? [{ type: 'actions', elements: setup }] : []),
+      { type: 'divider' },
+      { type: 'actions', elements: [button('Start PCB work', 'wp_start_pcb', 'pcb'), button('Start chassis work', 'wp_start_chassis', 'chassis'), button('Start software work', 'wp_start_software', 'software')] },
+      { type: 'actions', elements: [button('My progress', 'wp_status'), button('Finish a session', 'wp_finish_session'), button('Submit robot', 'wp_submit'), ...(npsUrl ? [button('Share feedback', 'wp_nps')] : [])] },
+    ],
+  };
 }
 
 export function projectModal() {

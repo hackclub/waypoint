@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { config, integrationStatus } from './config.mjs';
 import { readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { adminPage } from './lib/html.mjs';
-import { isWaypointChannel, onboardingBlocks, projectModal, sessionModal, slack, value } from './lib/slack.mjs';
+import { isWaypointChannel, missionControlModal, onboardingBlocks, projectModal, sessionModal, slack, value } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
 
@@ -85,6 +85,22 @@ function blocksFor(user, projects) {
   return onboardingBlocks({ authConnected: Boolean(field(user, 'Hack Club ID')), hackatimeConnected: Boolean(field(user, 'Hackatime Token')), lapseConnected: Boolean(field(user, 'Lapse Token')), hasProject: projects.length > 0, npsUrl: config.npsUrl });
 }
 
+function connectionUrl(kind, slackId) {
+  const state = signedToken(config.appSecret, { type: kind, slackId, ...(kind === 'lapse' && { codeVerifier: crypto.randomBytes(32).toString('base64url') }) }, 10 * 60);
+  return kind === 'auth' ? authUrl(state) : kind === 'hackatime' ? hackatimeUrl(state) : absolute(`/lapse/connect?state=${encodeURIComponent(state)}`);
+}
+
+function missionControlFor(user, projects, slackId) {
+  return missionControlModal({
+    authConnected: Boolean(field(user, 'Hack Club ID')),
+    hackatimeConnected: Boolean(field(user, 'Hackatime Token')),
+    lapseConnected: Boolean(field(user, 'Lapse Token')),
+    hasProject: projects.length > 0,
+    npsUrl: config.npsUrl,
+    connectUrls: config.appSecret ? { auth: connectionUrl('auth', slackId), hackatime: connectionUrl('hackatime', slackId), lapse: connectionUrl('lapse', slackId) } : {},
+  });
+}
+
 async function command(payload) {
   if (!isWaypointChannel(payload.channel_name)) {
     return {
@@ -101,13 +117,13 @@ async function command(payload) {
       participant(payload.user_id),
       new Promise((resolve) => setTimeout(() => resolve(null), 1_500)),
     ]);
-    if (!state) return { response_type: 'ephemeral', text: 'Waypoint mission control', blocks: blocksFor(null, []) };
+    if (!state) return { response_type: 'ephemeral', text: 'Waypoint mission control', blocks: blocksFor(null, []), view: missionControlFor(null, [], payload.user_id) };
     const { user, projects } = state;
     if (field(user, 'Program Status').startsWith('Banned')) return { response_type: 'ephemeral', text: 'Your Waypoint access is paused because Hackatime marked this account red. Please contact the program team.' };
     // Slash-command responses with Block Kit should retain a plain-text fallback.
     // It also prevents Slack from treating an otherwise valid block response as
     // malformed on clients that cannot render the blocks.
-    return { response_type: 'ephemeral', text: 'Waypoint mission control', blocks: blocksFor(user, projects) };
+    return { response_type: 'ephemeral', text: 'Waypoint mission control', blocks: blocksFor(user, projects), view: missionControlFor(user, projects, payload.user_id) };
   } catch (error) {
     console.error('Unable to open Waypoint command', error);
     return {
@@ -124,11 +140,10 @@ async function sendEphemeral(channel, user, text, blocks = undefined) {
 
 async function openConnectLink(body, kind) {
   if (!config.appSecret) throw new Error('WAYPOINT_APP_SECRET is not configured');
-  const state = signedToken(config.appSecret, { type: kind, slackId: body.user.id, ...(kind === 'lapse' && { codeVerifier: crypto.randomBytes(32).toString('base64url') }) }, 10 * 60);
   const ready = kind === 'auth' ? integrationStatus().auth : kind === 'hackatime' ? integrationStatus().hackatime : integrationStatus().lapse;
   if (!ready) throw new Error(`${kind === 'auth' ? 'Hack Club Auth' : 'Hackatime'} is not configured yet.`);
   const name = kind === 'auth' ? 'Hack Club Auth' : kind === 'hackatime' ? 'Hackatime' : 'Lapse';
-  const url = kind === 'auth' ? authUrl(state) : kind === 'hackatime' ? hackatimeUrl(state) : absolute(`/lapse/connect?state=${encodeURIComponent(state)}`);
+  const url = connectionUrl(kind, body.user.id);
   return sendEphemeral(body.channel?.id, body.user.id, `Open this secure link to connect ${name}:`, [{ type: 'section', text: { type: 'mrkdwn', text: `Connect ${name} to Waypoint.` }, accessory: { type: 'button', text: { type: 'plain_text', text: 'Connect account' }, url, action_id: 'wp_open_connect' } }]);
 }
 
@@ -147,7 +162,7 @@ async function handleAction(body) {
     case 'wp_connect_lapse': return openConnectLink(body, 'lapse');
     case 'wp_create_project':
       if (!user) return sendEphemeral(body.channel?.id, body.user.id, 'Connect Hack Club first, then create your robot project.');
-      return slack('views.open', { trigger_id: body.trigger_id, view: projectModal() });
+      return slack(body.view ? 'views.push' : 'views.open', { trigger_id: body.trigger_id, view: projectModal() });
     case 'wp_start': {
       if (!user || projects.length === 0) return sendEphemeral(body.channel?.id, body.user.id, 'Create your robot project first so this session has somewhere to go.');
       const project = projects[0];
@@ -235,7 +250,7 @@ async function handleHackatimeCallback(url, response) {
   if (!user) return send(response, 400, 'Connect Hack Club Auth from Slack before connecting Hackatime.');
   await store.upsertUserFromSlack({ slackId: state.slackId, hackatimeToken: token.access_token });
   await store.recordEvent({ type: 'hackatime_connected', slackId: state.slackId });
-  return send(response, 200, '<!doctype html><title>Hackatime connected</title><p>Hackatime is connected. Add your project name in Waypoint if you have not already, then use My progress in Slack to sync safely.</p>', { 'Content-Type': 'text/html; charset=utf-8' });
+  return send(response, 200, connectedPage('Hackatime is connected. Add your project name in Waypoint if you have not already, then use My progress in Slack to sync safely.'), { 'Content-Type': 'text/html; charset=utf-8' });
 }
 
 async function handleLapseConnect(url, response) {
@@ -269,7 +284,7 @@ async function handleLapseCallback(url, response) {
   if (!user) return send(response, 400, 'Connect Hack Club Auth from Slack before connecting Lapse.');
   await store.upsertUserFromSlack({ slackId: state.slackId, lapseToken: token.access_token });
   await store.recordEvent({ type: 'lapse_connected', slackId: state.slackId });
-  return send(response, 200, '<!doctype html><title>Lapse connected</title><p>Lapse is connected. You can close this window and return to Slack.</p>', { 'Content-Type': 'text/html; charset=utf-8' });
+  return send(response, 200, connectedPage('Lapse is connected. You can close this window and return to Slack.'), { 'Content-Type': 'text/html; charset=utf-8' });
 }
 
 function adminUser(request) {
@@ -363,7 +378,11 @@ async function handler(request, response) {
         // generic app identity. The following ephemeral message is authored by
         // ROSie and therefore uses its configured display name and icon.
         send(response, 200);
-        void sendEphemeral(payload.channel_id, payload.user_id, menu.text, menu.blocks)
+        void slack('views.open', { trigger_id: payload.trigger_id, view: menu.view })
+          .catch((error) => {
+            console.error('Unable to open Waypoint mission control', error);
+            return sendEphemeral(payload.channel_id, payload.user_id, menu.text, menu.blocks);
+          })
           .catch((error) => console.error('Unable to post Waypoint command menu', error));
         return;
       }
