@@ -63,6 +63,12 @@ test('Hackatime linking uses Slack external selection rather than free text', ()
   assert.equal(element.initial_options[0].value, 'firmware');
 });
 
+test('Hackatime projects already fetched for the modal render as native searchable choices', () => {
+  const element = trackingModal({ id: 'recProject', fields: {} }, { detected: [{ name: 'robot-firmware' }, { name: 'old-robot', archived: true }] }).blocks.find((block) => block.block_id === 'projects').element;
+  assert.equal(element.type, 'multi_static_select');
+  assert.deepEqual(element.options.map((option) => option.value), ['robot-firmware', 'old-robot']);
+});
+
 test('dashboard categories open a category-specific goal form without a second selection', () => {
   const dashboard = waypointDashboard({ user: { fields: { Name: 'Alex' } }, project: { fields: { 'Project Name': 'Testbot' } }, stageProgression: { started: { pcb: true }, available: { pcb: true, chassis: true, software: true }, recommended: 'chassis' } });
   assert.ok(JSON.stringify(dashboard.blocks).includes('wp_build_pcb'));

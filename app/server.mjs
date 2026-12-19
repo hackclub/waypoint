@@ -50,6 +50,14 @@ async function rawBody(request) {
 
 function form(raw) { return Object.fromEntries(new URLSearchParams(raw)); }
 
+function participantErrorMessage(error) {
+  const message = String(error?.message || '');
+  if (message.includes('UNKNOWN_FIELD_NAME') && message.includes('"Goal"')) {
+    return 'Waypoint setup is missing its session Goal field, so ROSie cannot start a public build yet. The program team needs to finish the Airtable setup.';
+  }
+  return 'I could not save that just now. Your existing work is safe — try again, or open Your Waypoint to recover.';
+}
+
 function viewErrors(body) {
   const callback = body.view?.callback_id;
   if (callback === 'wp_start_session') {
@@ -332,7 +340,8 @@ async function handleAction(body) {
     if (!project) return showNotice(body, { title: 'Name your robot first', text: 'Give your robot a name before linking code projects.' });
     await replaceModal(body, loadingModal({ emoji: ':dozer-matrix:', text: "checking how much code you've been writing..." }));
     const detected = await store.hackatimeProjectsForUser(user);
-    return slack('views.update', { view_id: body.view.id, view: trackingModal(project, { empty: detected.length === 0 }) });
+    console.info('Hackatime project discovery completed', { slackId: body.user.id, projectCount: detected.length });
+    return slack('views.update', { view_id: body.view.id, view: trackingModal(project, { empty: detected.length === 0, detected }) });
   }
   // Retired participant milestone and scrap controls intentionally do nothing.
   // Existing records remain available to reviewers in the admin workspace.
