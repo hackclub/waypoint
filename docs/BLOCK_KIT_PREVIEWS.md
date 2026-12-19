@@ -8,4 +8,4 @@ Run this from the repository root, then paste one top-level object at a time int
 node scripts/print-block-kit-previews.mjs
 ```
 
-Included previews: Welcome; every onboarding step; new, returning, and active Mission Control; Start building; active and completed public builds; PCB, chassis, and software completion forms; the missing-Lapse state; Progress; Work history; Settings; Hackatime project linking; submission readiness; under review; and changes requested. The production handlers use these same builders; the preview data is not a separate mock layout.
+Included previews: Welcome; every onboarding step; new, returning, and active Your Waypoint dashboards; generic and direct PCB/chassis/software build forms; active and completed public builds; PCB, chassis, and software completion forms; the missing-Lapse state; Progress; Work history; Settings; Hackatime project linking; submission readiness; under review; and changes requested. The production handlers use these same builders; the preview data is not a separate mock layout.
