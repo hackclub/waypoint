@@ -6,6 +6,7 @@ import { URL, URLSearchParams } from 'node:url';
 import crypto from 'node:crypto';
 
 import { config, integrationStatus } from './config.mjs';
+import { sessionCompletionPrompt } from './lib/copy.mjs';
 import { readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { adminPage } from './lib/html.mjs';
 import { isWaypointChannel, linkAction, missionControlModal, noticeModal, onboardingBlocks, projectModal, sessionModal, sessionStartedModal, slack, value } from './lib/slack.mjs';
@@ -176,17 +177,25 @@ async function handleAction(body) {
       return openModal(body, projectModal());
     case 'wp_start': {
       if (!user || projects.length === 0) return showNotice(body, { title: 'Create your project', text: 'Create your robot project first so this session has somewhere to go.' });
+      if ((await store.openSessionsForUser(user.id)).length) return showNotice(body, { title: 'Finish your current session', text: 'you already have a build session open! finish it before starting another one.' });
       const project = projects[0];
       await store.startSession({ user, project, focus: action.value });
       const guide = action.value === 'pcb' ? '/guides/pcb-guide' : action.value === 'chassis' ? '/guides/chassis-guide' : '/guides/ros2-package-guide';
-      const tracking = action.value === 'software' ? 'Hackatime tracks editor work automatically. For terminal, CAD, PCB, or physical work, start a Lapse recording and link it to the same Hackatime project.' : 'Start a public or unlisted Lapse recording, link it to your selected Hackatime project, and press Sync with Hackatime in Lapse when you finish.';
+      const tracking = action.value === 'software' ? 'Hackatime tracks your whole configured code project, including README and other work outside this session.' : 'record a Lapse timelapse while you work, then attach it when you finish. It will track this hardware work without being added to Hackatime.';
       if (inModal(body)) return openModal(body, sessionStartedModal({ focus: action.value, tracking, guideUrl: absolute(guide), lapseUrl: config.lapseUrl }));
       return sendEphemeral(body.channel?.id, body.user.id, `Session started for ${action.value}. ${tracking}`, [{ type: 'section', text: { type: 'mrkdwn', text: `*${action.value.toUpperCase()} session started*\n${tracking}` } }, { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Open relevant guide' }, url: absolute(guide), action_id: 'wp_open_guide' }, { type: 'button', text: { type: 'plain_text', text: 'Open Lapse' }, url: config.lapseUrl, action_id: 'wp_open_lapse' }] }]);
     }
     case 'wp_finish_session': {
       if (!user) return showNotice(body, { title: 'Connect Hack Club', text: 'Connect Hack Club first.' });
       const sessions = await store.openSessionsForUser(user.id);
-      return sessions.length ? openModal(body, sessionModal(sessions)) : showNotice(body, { title: 'No open sessions', text: 'Start PCB, chassis, or software work when you begin.' });
+      if (!sessions.length) return showNotice(body, { title: 'No open sessions', text: 'Start PCB, chassis, or software work when you begin.' });
+      const session = sessions.sort((a, b) => Date.parse(field(b, 'Started At')) - Date.parse(field(a, 'Started At')))[0];
+      const focus = String(field(session, 'Focus')).toLowerCase();
+      const lapseTimelapses = ['pcb', 'chassis'].includes(focus)
+        ? (await store.lapseTimelapsesForUser(user)).filter((timelapse) => timelapse.playbackUrl)
+        : [];
+      if (['pcb', 'chassis'].includes(focus) && !lapseTimelapses.length) return showNotice(body, { title: 'Add a Lapse recording', text: 'finish and publish your Lapse recording first, then come back here to attach it. Unlisted recordings work too.' });
+      return openModal(body, sessionModal({ session, lapseTimelapses, prompt: sessionCompletionPrompt() }));
     }
     case 'wp_status': {
       if (!user) return showNotice(body, { title: 'Connect Hack Club', text: 'Connect Hack Club first.' });
@@ -230,9 +239,26 @@ async function handleView(body) {
     await publishHome(body.user.id);
   }
   if (callback === 'wp_session_finish') {
-    const sessionId = body.view.state.values?.session?.value?.selected_option?.value;
-    await store.finishSession({ sessionId, progress: value(body.view.state, 'progress', 'value'), evidenceUrl: value(body.view.state, 'evidence', 'value') });
-    await store.recordEvent({ type: 'session_logged', slackId: body.user.id });
+    const metadata = JSON.parse(body.view.private_metadata || '{}');
+    const session = metadata.sessionId ? await store.getSession(metadata.sessionId) : null;
+    if (!session || !(field(session, 'Participant', []) || []).includes(user.id) || field(session, 'Finished At')) throw new Error('This session is no longer available to finish.');
+    const projectId = field(session, 'Project', [])[0];
+    const project = projectId ? await store.getProject(projectId) : null;
+    if (!project) throw new Error('This session no longer has a robot project.');
+    const focus = String(field(session, 'Focus')).toLowerCase();
+    let evidenceUrl = value(body.view.state, 'evidence', 'value');
+    if (['pcb', 'chassis'].includes(focus)) {
+      const lapseId = body.view.state.values?.lapse?.value?.selected_option?.value;
+      const timelapse = (await store.lapseTimelapsesForUser(user)).find((candidate) => candidate.id === lapseId && candidate.playbackUrl);
+      if (!timelapse) throw new Error('Choose one of your available Lapse recordings before finishing this session.');
+      evidenceUrl = timelapse.playbackUrl;
+    }
+    await store.finishSession({ sessionId: session.id, progress: value(body.view.state, 'progress', 'value'), evidenceUrl });
+    const sync = await store.syncProjectTime(project, user).catch((error) => ({ error: error.message }));
+    await store.syncLapseEvidence(project, user).catch((error) => ({ error: error.message }));
+    await store.recordEvent({ type: 'session_logged', slackId: body.user.id, projectId: project.id, metadata: sync.error ? { trackingSyncError: sync.error } : {} });
+    const refreshed = await participant(body.user.id);
+    if (body.view.root_view_id) await slack('views.update', { view_id: body.view.root_view_id, view: missionControlFor(refreshed.user, refreshed.projects, body.user.id) }).catch((error) => console.error('Unable to refresh Mission Control after session completion', error));
     await publishHome(body.user.id);
   }
 }

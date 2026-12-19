@@ -99,14 +99,20 @@ export function projectModal() {
   };
 }
 
-export function sessionModal(sessions) {
-  const options = sessions.map((session) => ({ text: { type: 'plain_text', text: `${session.fields.Focus || 'Work'} session started ${new Date(session.fields['Started At']).toLocaleDateString()}`.slice(0, 75) }, value: session.id }));
+export function sessionModal({ session, lapseTimelapses = [], prompt = { label: 'what did you get done?', hint: 'tell ROSie what changed, and mention anything that got in your way.' } }) {
+  const focus = String(session.fields.Focus || 'work').toLowerCase();
+  const needsLapse = ['pcb', 'chassis'].includes(focus);
+  const lapseOptions = lapseTimelapses.slice(0, 100).map((timelapse) => ({
+    text: { type: 'plain_text', text: `${timelapse.name || 'Untitled Lapse'} - ${new Date(timelapse.createdAt).toLocaleDateString()} - ${Math.round(Number(timelapse.duration || 0) / 60)} min${timelapse.visibility === 'UNLISTED' ? ' - unlisted' : ''}`.slice(0, 75) },
+    value: timelapse.id,
+  }));
   return {
-    type: 'modal', callback_id: 'wp_session_finish', title: { type: 'plain_text', text: 'Log progress' }, submit: { type: 'plain_text', text: 'Save log' },
+    type: 'modal', callback_id: 'wp_session_finish', private_metadata: JSON.stringify({ sessionId: session.id }), title: { type: 'plain_text', text: 'Finish building' }, submit: { type: 'plain_text', text: 'Finish session' },
     blocks: [
-      { type: 'input', block_id: 'session', label: { type: 'plain_text', text: 'Session' }, element: { type: 'static_select', action_id: 'value', options } },
-      { type: 'input', block_id: 'progress', label: { type: 'plain_text', text: 'What changed?' }, element: { type: 'plain_text_input', action_id: 'value', multiline: true } },
-      { type: 'input', optional: true, block_id: 'evidence', label: { type: 'plain_text', text: 'Evidence link (optional)' }, hint: { type: 'plain_text', text: 'A Lapse link, commit, photo, or CAD/PCB preview is useful.' }, element: { type: 'plain_text_input', action_id: 'value' } },
+      { type: 'section', text: { type: 'mrkdwn', text: `*${focus.toUpperCase()} session*\nnice work, frenn! tell me what you accomplished.` } },
+      { type: 'input', block_id: 'progress', label: { type: 'plain_text', text: prompt.label }, hint: { type: 'plain_text', text: prompt.hint }, element: { type: 'plain_text_input', action_id: 'value', multiline: true, max_length: 1000 } },
+      ...(needsLapse ? [{ type: 'input', block_id: 'lapse', label: { type: 'plain_text', text: 'attach the Lapse recording for this work' }, hint: { type: 'plain_text', text: 'This stays private for program review. Unlisted recordings are included.' }, element: { type: 'static_select', action_id: 'value', placeholder: { type: 'plain_text', text: 'Choose a Lapse recording' }, options: lapseOptions } }] : []),
+      ...(!needsLapse ? [{ type: 'input', optional: true, block_id: 'evidence', label: { type: 'plain_text', text: 'evidence link (optional)' }, hint: { type: 'plain_text', text: 'A commit, photo, or other private review evidence.' }, element: { type: 'plain_text_input', action_id: 'value' } }] : []),
     ],
   };
 }

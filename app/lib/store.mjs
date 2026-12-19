@@ -71,7 +71,7 @@ export async function startSession({ user, project, focus }) {
     Participant: linked(user.id),
     Focus: focus,
     'Started At': now(),
-    'Tracking Guidance': focus === 'software' ? 'Track editor work in Hackatime. Link Lapse for non-editor work.' : 'Start a public or unlisted Lapse recording, link it to this Hackatime project, then sync it in Lapse.',
+    'Tracking Guidance': focus === 'software' ? 'Hackatime tracks all code work in your configured project, including work outside this ROSie session.' : 'Record and publish a Lapse timelapse, then attach it when you finish this session. Do not sync hardware recordings into Hackatime.',
   });
 }
 
@@ -83,9 +83,46 @@ export async function finishSession({ sessionId, progress, evidenceUrl }) {
   });
 }
 
+export async function getSession(sessionId) {
+  return getRecord(table('sessions'), sessionId);
+}
+
 export async function openSessionsForUser(userId) {
   const records = await listRecords(table('sessions'), { maxRecords: 100 });
   return records.filter((session) => (field(session, 'Participant', []) || []).includes(userId) && !field(session, 'Finished At'));
+}
+
+export async function lapseTimelapsesForUser(user) {
+  const token = decryptSecret(config.appSecret, field(user, 'Lapse Token'));
+  if (!token) throw new Error('Lapse is not connected.');
+  const timelapses = [];
+  let cursor = '';
+  do {
+    const url = new URL(`${config.lapse.apiUrl}/timelapse/myPublishedTimelapses`);
+    url.searchParams.set('limit', '100');
+    if (cursor) url.searchParams.set('cursor', cursor);
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!response.ok) throw new Error(`Lapse ${response.status}: ${(await response.text()).slice(0, 300)}`);
+    const body = await response.json();
+    if (!body.ok) throw new Error(`Lapse: ${body.message || body.error || 'request failed'}`);
+    timelapses.push(...(body.data?.timelapses || []));
+    cursor = body.data?.nextCursor || '';
+  } while (cursor);
+  return timelapses;
+}
+
+async function selectedLapseSeconds(project, user, timelapses) {
+  const sessions = await listRecords(table('sessions'), { maxRecords: 100 });
+  const evidenceUrls = new Set(sessions
+    .filter((session) => (field(session, 'Project', []) || []).includes(project.id))
+    .map((session) => field(session, 'Evidence URL'))
+    .filter(Boolean));
+  const selected = timelapses.filter((timelapse) => evidenceUrls.has(timelapse.playbackUrl));
+  // A Lapse recording that has already been synchronized into Hackatime is
+  // included in the project-wide Hackatime total, so do not add it twice.
+  return selected
+    .filter((timelapse) => !timelapse.private?.hackatimeProject)
+    .reduce((total, timelapse) => total + Number(timelapse.duration || 0), 0);
 }
 
 export async function recordEvent({ type, slackId = '', projectId = '', metadata = {} }) {
@@ -101,7 +138,15 @@ export async function recordEvent({ type, slackId = '', projectId = '', metadata
 export async function syncProjectTime(project, user) {
   const token = decryptSecret(config.appSecret, field(user, 'Hackatime Token'));
   const projectNames = String(field(project, 'Hackatime Projects')).split(',').map((value) => value.trim()).filter(Boolean);
-  if (!token || projectNames.length === 0) return { synced: false, reason: token ? 'No Hackatime project names saved.' : 'Hackatime is not connected.' };
+  const lapseSeconds = await selectedLapseSeconds(project, user, await lapseTimelapsesForUser(user));
+  if (!token || projectNames.length === 0) {
+    await updateRecord(table('projects'), project.id, {
+      'Tracked Seconds': lapseSeconds,
+      'Eligible Seconds': lapseSeconds,
+      'Last Synced At': now(),
+    });
+    return { synced: false, reason: token ? 'No Hackatime project names saved.' : 'Hackatime is not connected.', trackedSeconds: lapseSeconds, eligibleSeconds: lapseSeconds };
+  }
 
   const params = new URLSearchParams({
     features: 'projects',
@@ -113,7 +158,11 @@ export async function syncProjectTime(project, user) {
   if (!response.ok) throw new Error(`Hackatime ${response.status}: ${(await response.text()).slice(0, 300)}`);
   const stats = await response.json();
   const trust = stats.trust_factor?.trust_level || 'unknown';
-  const trackedSeconds = Number(stats.data?.total_seconds || 0);
+  const hackatimeSeconds = Number(stats.data?.total_seconds || 0);
+  // Hackatime is the complete coding-project total (not a ROSie-session
+  // subtotal), so README and other project work stay credited. Hardware work
+  // comes from explicitly attached Lapse recordings at session completion.
+  const trackedSeconds = hackatimeSeconds + lapseSeconds;
   const eligibleSeconds = trust === 'red' ? 0 : trackedSeconds;
   await updateRecord(table('projects'), project.id, {
     'Tracked Seconds': trackedSeconds,
@@ -132,23 +181,15 @@ export async function syncProjectTime(project, user) {
 }
 
 export async function syncLapseEvidence(project, user) {
-  const token = decryptSecret(config.appSecret, field(user, 'Lapse Token'));
   const projectNames = String(field(project, 'Hackatime Projects')).split(',').map((name) => name.trim()).filter(Boolean);
-  if (!token || projectNames.length === 0) return { synced: false, reason: token ? 'No Hackatime project names saved.' : 'Lapse is not connected.' };
-  const timelapses = [];
-  let cursor = '';
-  do {
-    const url = new URL(`${config.lapse.apiUrl}/timelapse/myPublishedTimelapses`);
-    url.searchParams.set('limit', '100');
-    if (cursor) url.searchParams.set('cursor', cursor);
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    if (!response.ok) throw new Error(`Lapse ${response.status}: ${(await response.text()).slice(0, 300)}`);
-    const body = await response.json();
-    if (!body.ok) throw new Error(`Lapse: ${body.message || body.error || 'request failed'}`);
-    timelapses.push(...(body.data?.timelapses || []));
-    cursor = body.data?.nextCursor || '';
-  } while (cursor);
-  const matchingTimelapses = timelapses.filter((timelapse) => projectNames.includes(timelapse.hackatimeProject));
+  const token = decryptSecret(config.appSecret, field(user, 'Lapse Token'));
+  if (!token) return { synced: false, reason: 'Lapse is not connected.' };
+  const sessions = await listRecords(table('sessions'), { maxRecords: 100 });
+  const attachedUrls = new Set(sessions
+    .filter((session) => (field(session, 'Project', []) || []).includes(project.id))
+    .map((session) => field(session, 'Evidence URL'))
+    .filter(Boolean));
+  const matchingTimelapses = (await lapseTimelapsesForUser(user)).filter((timelapse) => attachedUrls.has(timelapse.playbackUrl) || projectNames.includes(timelapse.private?.hackatimeProject));
   const urls = [...new Set(matchingTimelapses.map((timelapse) => timelapse.playbackUrl).filter(Boolean))];
   await updateRecord(table('projects'), project.id, {
     'Lapse Timelapses': matchingTimelapses.length,

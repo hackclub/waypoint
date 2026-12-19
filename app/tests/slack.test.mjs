@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isWaypointChannel, missionControlModal, onboardingBlocks } from '../lib/slack.mjs';
+import { isWaypointChannel, missionControlModal, onboardingBlocks, sessionModal } from '../lib/slack.mjs';
 
 test('limits ROSie to channels whose names contain waypoint', () => {
   assert.equal(isWaypointChannel('waypoint-general'), true);
@@ -9,6 +9,18 @@ test('limits ROSie to channels whose names contain waypoint', () => {
   assert.equal(isWaypointChannel('general'), false);
   assert.equal(isWaypointChannel('directmessage'), false);
   assert.equal(isWaypointChannel(undefined), false);
+});
+
+test('requires a private Lapse selection to finish PCB or chassis work', () => {
+  const view = sessionModal({
+    session: { id: 'recSession', fields: { Focus: 'pcb' } },
+    prompt: { label: 'what did you get done?', hint: 'share the good stuff' },
+    lapseTimelapses: [{ id: 'lapse-1', name: 'motor driver', createdAt: '2026-12-18T00:00:00.000Z', duration: 600, visibility: 'UNLISTED' }],
+  });
+  const lapse = view.blocks.find((block) => block.block_id === 'lapse');
+  assert.equal(lapse.optional, undefined);
+  assert.equal(lapse.element.options[0].value, 'lapse-1');
+  assert.equal(view.private_metadata, JSON.stringify({ sessionId: 'recSession' }));
 });
 
 test('gives every button in an actions block a unique action id', () => {
