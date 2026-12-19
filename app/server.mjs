@@ -357,7 +357,17 @@ async function handler(request, response) {
       }
       if (url.pathname === '/slack/commands') {
         console.info('Accepted Slack slash command');
-        return json(response, 200, await command(form(raw)));
+        const payload = form(raw);
+        const menu = await command(payload);
+        // Some Slack clients reject rich Block Kit as the direct slash-command
+        // response even though they accept the identical payload through the Web
+        // API. Acknowledge first, then post the menu through the channel-aware
+        // endpoint. This also keeps the command below Slack's three-second limit.
+        if (!menu.blocks) return json(response, 200, menu);
+        json(response, 200, { response_type: 'ephemeral', text: 'Opening Waypoint mission control…' });
+        void sendEphemeral(payload.channel_id, payload.user_id, menu.text, menu.blocks)
+          .catch((error) => console.error('Unable to post Waypoint command menu', error));
+        return;
       }
       if (url.pathname === '/slack/interactions') {
         const body = JSON.parse(form(raw).payload || '{}');
