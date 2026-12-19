@@ -168,6 +168,47 @@ export function hackatimeProjectSeconds(body, configuredProjects) {
     .reduce((total, project) => total + Math.max(0, Number(project.total_seconds) || 0), 0);
 }
 
+// Hackatime's project endpoint reports each project's independently capped
+// duration. The dashboard instead attributes each gap in the user's complete
+// heartbeat timeline to its current heartbeat, then applies the project
+// filter. Summing per-project totals can consequently count overlapping work
+// twice. Keep this implementation aligned with DashboardData::Snapshots.
+export function hackatimeTimelineSeconds(heartbeats, configuredProjects) {
+  const selected = new Set((configuredProjects || []).map((name) => String(name).trim()).filter(Boolean));
+  const ordered = (Array.isArray(heartbeats) ? heartbeats : [])
+    .filter((heartbeat) => Number.isFinite(Number(heartbeat?.time)))
+    .sort((left, right) => Number(left.time) - Number(right.time) || String(left.id || '').localeCompare(String(right.id || '')));
+  let seconds = 0;
+  let lapseSeconds = 0;
+  for (let index = 1; index < ordered.length; index += 1) {
+    const heartbeat = ordered[index];
+    if (!selected.has(String(heartbeat.project || ''))) continue;
+    const duration = Math.min(120, Math.max(0, Number(heartbeat.time) - Number(ordered[index - 1].time)));
+    // Lapse may mirror a hardware recording into a linked Hackatime project.
+    // Hardware evidence is credited only through its completed Lapse session,
+    // never as firmware time.
+    if (String(heartbeat.source_type || '').toLowerCase().includes('lapse')) {
+      lapseSeconds += duration;
+      continue;
+    }
+    seconds += duration;
+  }
+  return { seconds: Math.round(seconds), lapseSeconds: Math.round(lapseSeconds) };
+}
+
+export async function hackatimeHeartbeatsForUser(user) {
+  const token = decryptSecret(config.appSecret, field(user, 'Hackatime Token'));
+  if (!token) throw new Error('Hackatime is not connected.');
+  const url = new URL('https://hackatime.hackclub.com/api/v1/my/heartbeats');
+  url.searchParams.set('start_time', '2000-01-01T00:00:00Z');
+  url.searchParams.set('end_time', new Date().toISOString());
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error(`Hackatime ${response.status}: ${(await response.text()).slice(0, 300)}`);
+  const body = await response.json();
+  if (!Array.isArray(body?.heartbeats)) throw new Error('Hackatime returned an unexpected heartbeat response.');
+  return body.heartbeats;
+}
+
 export function lapsePage(body) {
   if (!body || typeof body !== 'object') throw new Error('Lapse returned an invalid response.');
   if (body.ok === false || body.success === false) throw new Error(`Lapse: ${body.message || body.error || 'request failed'}`);
@@ -353,13 +394,8 @@ export async function syncProjectTime(project, user) {
   // it returns each selected project's full total, including work outside a
   // Waypoint session. Waypoint deliberately does not hide earlier linked
   // project work behind a program-date window.
-  const url = new URL('https://hackatime.hackclub.com/api/v1/authenticated/projects');
-  url.searchParams.set('include_archived', 'true');
-  url.searchParams.set('projects', projectNames.join(','));
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  if (!response.ok) throw new Error(`Hackatime ${response.status}: ${(await response.text()).slice(0, 300)}`);
-  const projects = await response.json();
-  const hackatimeSeconds = hackatimeProjectSeconds(projects, projectNames);
+  const timeline = await hackatimeHeartbeatsForUser(user);
+  const { seconds: hackatimeSeconds, lapseSeconds } = hackatimeTimelineSeconds(timeline, projectNames);
   let trust = field(user, 'Hackatime Trust') || field(project, 'Hackatime Trust') || 'unknown';
   let hackatimeUserId = field(user, 'Hackatime User ID') || '';
   // Trust is administrative metadata. A temporary failure to read it should
@@ -394,7 +430,7 @@ export async function syncProjectTime(project, user) {
       updateRecord(table('projects'), project.id, { Status: 'Blocked — red Hackatime' }),
     ]);
   }
-  return { synced: true, trackedSeconds, eligibleSeconds, trust };
+  return { synced: true, trackedSeconds, eligibleSeconds, trust, lapseSeconds };
 }
 
 export async function syncLapseEvidence(project, user) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { canAttachLapseTimelapse, hackatimeProjectSeconds, lapseCreatedAtMs, lapseEvidenceUrl, lapsePage, normalizeHackatimeProjects } from '../lib/store.mjs';
+import { canAttachLapseTimelapse, hackatimeProjectSeconds, hackatimeTimelineSeconds, lapseCreatedAtMs, lapseEvidenceUrl, lapsePage, normalizeHackatimeProjects } from '../lib/store.mjs';
 
 test('normalizes current and legacy Hackatime project responses for Slack search', () => {
   const projects = normalizeHackatimeProjects({ data: { projects: [
@@ -20,6 +20,28 @@ test('counts only linked Hackatime projects from the authenticated project respo
     { name: 'robot-docs', total_seconds: '600' },
   ] };
   assert.equal(hackatimeProjectSeconds(body, ['robot-firmware', 'robot-docs']), 2_400);
+});
+
+test('attributes selected Hackatime projects on one timeline instead of summing overlapping project totals', () => {
+  const heartbeats = [
+    { id: 'a', time: 0, project: 'firmware' },
+    { id: 'b', time: 90, project: 'docs' },
+    { id: 'c', time: 180, project: 'firmware' },
+    { id: 'd', time: 300, project: 'firmware' },
+    { id: 'e', time: 390, project: 'chassis' },
+  ];
+  // Independent per-project totals would count firmware as 300s and docs as
+  // 0s; dashboard attribution gives each gap only to its current heartbeat.
+  assert.deepEqual(hackatimeTimelineSeconds(heartbeats, ['firmware', 'docs']), { seconds: 300, lapseSeconds: 0 });
+});
+
+test('does not credit Lapse-originated heartbeats as firmware', () => {
+  const heartbeats = [
+    { id: 'a', time: 0, project: 'firmware' },
+    { id: 'b', time: 90, project: 'firmware', source_type: 'lapse' },
+    { id: 'c', time: 180, project: 'firmware' },
+  ];
+  assert.deepEqual(hackatimeTimelineSeconds(heartbeats, ['firmware']), { seconds: 90, lapseSeconds: 90 });
 });
 
 test('accepts the current Lapse success envelope and the legacy response shape', () => {
