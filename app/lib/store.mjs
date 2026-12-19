@@ -161,6 +161,13 @@ export function normalizeHackatimeProjects(body) {
   return [...byName.values()].sort((a, b) => Date.parse(b.most_recent_heartbeat || b.last_heartbeat_at || 0) - Date.parse(a.most_recent_heartbeat || a.last_heartbeat_at || 0));
 }
 
+export function hackatimeProjectSeconds(body, configuredProjects) {
+  const selected = new Set((configuredProjects || []).map((name) => String(name).trim()).filter(Boolean));
+  return normalizeHackatimeProjects(body)
+    .filter((project) => selected.has(project.name))
+    .reduce((total, project) => total + Math.max(0, Number(project.total_seconds) || 0), 0);
+}
+
 export function lapsePage(body) {
   if (!body || typeof body !== 'object') throw new Error('Lapse returned an invalid response.');
   if (body.ok === false || body.success === false) throw new Error(`Lapse: ${body.message || body.error || 'request failed'}`);
@@ -282,9 +289,13 @@ export async function hardwareTotals(projectId) {
 
 export async function syncHardwareTracking(project, user) {
   const { pcbSeconds, chassisSeconds } = await hardwareTotals(project.id);
-  const hackatimeSeconds = Number(field(project, 'Hackatime Seconds', 0));
+  // Callers often sync provider time immediately before this. Read the current
+  // Airtable record so this pass cannot write a stale Hackatime total back over
+  // the just-refreshed combined total.
+  const currentProject = await getProject(project.id);
+  const hackatimeSeconds = Number(field(currentProject || project, 'Hackatime Seconds', 0));
   const trackedSeconds = hackatimeSeconds + pcbSeconds + chassisSeconds;
-  const eligibleSeconds = field(project, 'Hackatime Trust') === 'red' ? 0 : trackedSeconds;
+  const eligibleSeconds = field(currentProject || project, 'Hackatime Trust') === 'red' ? 0 : trackedSeconds;
   await updateRecord(table('projects'), project.id, {
     'PCB Seconds': pcbSeconds,
     'Chassis Seconds': chassisSeconds,
@@ -310,17 +321,32 @@ export async function syncProjectTime(project, user) {
   const projectNames = configuredHackatimeProjects(project);
   if (!token || projectNames.length === 0) return { synced: false, reason: token ? 'No Hackatime project names saved.' : 'Hackatime is not connected.' };
 
-  const params = new URLSearchParams({
-    features: 'projects',
-    filter_by_project: projectNames.join(','),
-    start_date: config.programStart,
-    end_date: config.programEnd,
-  });
-  const response = await fetch(`https://hackatime.hackclub.com/api/v1/users/my/stats?${params}`, { headers: { Authorization: `Bearer ${token}` } });
+  // The old /users/my/stats endpoint is a public-user endpoint and does not
+  // accept an OAuth "my" identity. Use Hackatime's authenticated project API:
+  // it returns each selected project's full total for the requested program
+  // window, including work outside a Waypoint session.
+  const url = new URL('https://hackatime.hackclub.com/api/v1/authenticated/projects');
+  url.searchParams.set('include_archived', 'true');
+  url.searchParams.set('projects', projectNames.join(','));
+  if (config.programStart) url.searchParams.set('start', config.programStart);
+  if (config.programEnd) url.searchParams.set('end', config.programEnd);
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
   if (!response.ok) throw new Error(`Hackatime ${response.status}: ${(await response.text()).slice(0, 300)}`);
-  const stats = await response.json();
-  const trust = stats.trust_factor?.trust_level || 'unknown';
-  const hackatimeSeconds = Number(stats.data?.total_seconds || 0);
+  const projects = await response.json();
+  const hackatimeSeconds = hackatimeProjectSeconds(projects, projectNames);
+  let trust = field(user, 'Hackatime Trust') || field(project, 'Hackatime Trust') || 'unknown';
+  let hackatimeUserId = field(user, 'Hackatime User ID') || '';
+  // Trust is administrative metadata. A temporary failure to read it should
+  // never make a participant's otherwise valid project-time refresh fail.
+  try {
+    const me = await fetch('https://hackatime.hackclub.com/api/v1/authenticated/me', { headers: { Authorization: `Bearer ${token}` } });
+    if (!me.ok) throw new Error(`Hackatime ${me.status}`);
+    const profile = await me.json();
+    trust = profile.trust_factor?.trust_level || trust;
+    hackatimeUserId = String(profile.id || profile.user_id || hackatimeUserId);
+  } catch (error) {
+    console.warn('Hackatime time refreshed but trust metadata could not be read.', { projectId: project.id, error: error.message });
+  }
   // Hackatime is a full configured-project total, never a ROSie-session
   // subtotal. Hardware comes only from IDs attached to completed scraps.
   const { pcbSeconds, chassisSeconds } = await hardwareTotals(project.id);
@@ -335,7 +361,7 @@ export async function syncProjectTime(project, user) {
     'Last Synced At': now(),
     'Hackatime Trust': trust,
   });
-  await updateRecord(table('users'), user.id, { 'Hackatime Trust': trust, 'Hackatime User ID': String(stats.data?.user_id || '') });
+  await updateRecord(table('users'), user.id, { 'Hackatime Trust': trust, 'Hackatime User ID': hackatimeUserId });
   if (trust === 'red') {
     await Promise.all([
       updateRecord(table('users'), user.id, { 'Program Status': 'Banned — red Hackatime' }),

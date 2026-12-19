@@ -77,3 +77,12 @@ test('dashboard categories open a category-specific goal form without a second s
   assert.equal(view.blocks.some((block) => block.block_id === 'focus'), false);
   assert.equal(JSON.parse(view.private_metadata).fixedFocus, 'pcb');
 });
+
+test('hardware flows open Lapse directly at its recording screen', () => {
+  const view = categoryStartModal('pcb');
+  const recording = view.blocks.flatMap((block) => block.elements || []).find((element) => element.action_id === 'wp_open_lapse');
+  assert.equal(recording.text.text, 'Start recording');
+  assert.match(recording.url, /\/timelapse\/create$/);
+  const rootPost = publicSessionBlocks({ slackId: 'U123', robotName: 'Testbot', focus: 'pcb', goal: 'route the motor driver', sessionId: 'rec1', lapseUrl: recording.url });
+  assert.equal(JSON.stringify(rootPost).includes('drop them in the thread'), false);
+});

@@ -5,6 +5,10 @@ const required = (name) => {
 };
 
 const optional = (name, fallback = '') => process.env[name] || fallback;
+const lapseUrl = optional('LAPSE_URL', 'https://lapse.hackclub.com').replace(/\/$/, '');
+// Open Lapse at its recorder instead of making participants navigate there
+// themselves. This remains overrideable for development and self-hosted Lapse.
+const lapseRecordingUrl = optional('LAPSE_RECORDING_URL', new URL('timelapse/create', `${lapseUrl}/`).toString());
 
 export const config = {
   port: Number(optional('PORT', '3000')),
@@ -14,7 +18,8 @@ export const config = {
   programEnd: optional('WAYPOINT_PROGRAM_END'),
   filloutUrl: optional('FILLOUT_SUBMISSION_URL'),
   npsUrl: optional('NPS_FORM_URL'),
-  lapseUrl: optional('LAPSE_URL', 'https://lapse.hackclub.com'),
+  lapseUrl,
+  lapseRecordingUrl,
   guidesUrl: optional('GUIDES_URL', 'https://waypoint.hackclub.com/guides/first-steps'),
   admins: new Set(optional('WAYPOINT_ADMIN_EMAILS').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean)),
   slack: {

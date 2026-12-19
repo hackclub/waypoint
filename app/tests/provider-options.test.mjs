@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { lapsePage, normalizeHackatimeProjects } from '../lib/store.mjs';
+import { hackatimeProjectSeconds, lapsePage, normalizeHackatimeProjects } from '../lib/store.mjs';
 
 test('normalizes current and legacy Hackatime project responses for Slack search', () => {
   const projects = normalizeHackatimeProjects({ data: { projects: [
@@ -11,6 +11,15 @@ test('normalizes current and legacy Hackatime project responses for Slack search
   ] } });
   assert.deepEqual(projects.map((project) => project.name), ['current', 'older']);
   assert.deepEqual(normalizeHackatimeProjects({ projects: ['plain-name'] }), [{ name: 'plain-name' }]);
+});
+
+test('counts only linked Hackatime projects from the authenticated project response', () => {
+  const body = { projects: [
+    { name: 'robot-firmware', total_seconds: 1_800 },
+    { name: 'other-project', total_seconds: 99_999 },
+    { name: 'robot-docs', total_seconds: '600' },
+  ] };
+  assert.equal(hackatimeProjectSeconds(body, ['robot-firmware', 'robot-docs']), 2_400);
 });
 
 test('accepts the current Lapse success envelope and the legacy response shape', () => {

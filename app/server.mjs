@@ -228,7 +228,7 @@ async function publishSession(session, user, project) {
   const focus = field(session, 'Focus');
   const message = {
     text: `${field(project, 'Project Name')} ${focus} build session`,
-    blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(project, 'Project Name'), focus, goal: field(session, 'Goal'), guideUrl: guideFor(focus), lapseUrl: ['pcb', 'chassis'].includes(focus) ? config.lapseUrl : '', sessionId: session.id }),
+    blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(project, 'Project Name'), focus, goal: field(session, 'Goal'), guideUrl: guideFor(focus), lapseUrl: ['pcb', 'chassis'].includes(focus) ? config.lapseRecordingUrl : '', sessionId: session.id }),
   };
   let posted;
   try {
@@ -244,6 +244,19 @@ async function publishSession(session, user, project) {
     } catch (fallbackError) {
       throw new Error(`Slack rejected the main and fallback Waypoint channels: ${primaryError.message}; ${fallbackError.message}`);
     }
+  }
+  // Put the social prompt in the build's actual thread, where photos,
+  // discoveries, and questions belong. Its failure must not invalidate an
+  // otherwise successful root post.
+  try {
+    await slack('chat.postMessage', {
+      channel: posted.channel,
+      thread_ts: posted.ts,
+      text: 'Share photos and details as you work in this thread.',
+      blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `hey <@${field(user, 'Slack ID')}>! share photos, tiny wins, questions, and details as you work — i want to see this robot take shape :3` } }],
+    });
+  } catch (error) {
+    console.warn('Build session was posted but ROSie could not add its thread invitation.', { sessionId: session.id, channel: posted.channel, messageTs: posted.ts, error: error.message });
   }
   return store.markSessionPublished(session.id, { channelId: posted.channel, messageTs: posted.ts });
 }
@@ -350,8 +363,15 @@ async function handleAction(body) {
   if (actionId === 'wp_refresh_progress') {
     const time = project ? await store.syncProjectTime(project, user).catch((error) => ({ error })) : {};
     const hardware = project ? await store.syncHardwareTracking(project, user).catch((error) => ({ error })) : {};
+    if (time.error) console.error('Hackatime progress refresh failed', { projectId: project?.id, userId: user?.id, error: time.error.message });
+    if (hardware.error) console.error('Hardware progress refresh failed', { projectId: project?.id, userId: user?.id, error: hardware.error.message });
     const latest = await getParticipantState(body.user.id);
-    return replaceModal(body, progressModal(latest, { refreshed: !time.error && !hardware.error, warning: time.error || hardware.error ? 'I could not refresh everything just now, so I am showing the last saved data.' : '', recent: await workHistory(latest.project), review: field(latest.project, 'Reviewer Feedback') || '' }));
+    const warning = time.error
+      ? 'Hackatime could not refresh. Reconnect it in Settings if this keeps happening; your last saved total is still shown.'
+      : hardware.error
+        ? 'Your saved hardware tracking could not refresh just now. Your last saved total is still shown.'
+        : '';
+    return replaceModal(body, progressModal(latest, { refreshed: !time.error && !hardware.error, warning, recent: await workHistory(latest.project), review: field(latest.project, 'Reviewer Feedback') || '' }));
   }
   if (actionId === 'wp_status') return replaceModal(body, progressModal(participantState, { recent: await workHistory(project), review: field(project, 'Reviewer Feedback') || '' }));
   if (actionId === 'wp_open_submission') return replaceModal(body, submissionModal({ filloutUrl: config.filloutUrl, feedback: field(project, 'Reviewer Feedback'), status: field(project, 'Status'), guideUrls: participantGuideUrls() }));
@@ -396,8 +416,8 @@ async function handleAction(body) {
       await store.startSession({ user, project, focus: action.value });
       const guide = action.value === 'pcb' ? '/guides/pcb-guide' : action.value === 'chassis' ? '/guides/chassis-guide' : '/guides/ros2-package-guide';
       const tracking = action.value === 'software' ? 'Hackatime tracks your whole configured code project, including README and other work outside this session.' : 'record a Lapse timelapse while you work, then attach it when you finish. It will track this hardware work without being added to Hackatime.';
-      if (inModal(body)) return openModal(body, sessionStartedModal({ focus: action.value, tracking, guideUrl: absolute(guide), lapseUrl: config.lapseUrl }));
-      return sendEphemeral(body.channel?.id, body.user.id, `Session started for ${action.value}. ${tracking}`, [{ type: 'section', text: { type: 'mrkdwn', text: `*${action.value.toUpperCase()} session started*\n${tracking}` } }, { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Open relevant guide' }, url: absolute(guide), action_id: 'wp_open_guide' }, { type: 'button', text: { type: 'plain_text', text: 'Open Lapse' }, url: config.lapseUrl, action_id: 'wp_open_lapse' }] }]);
+      if (inModal(body)) return openModal(body, sessionStartedModal({ focus: action.value, tracking, guideUrl: absolute(guide), lapseUrl: config.lapseRecordingUrl }));
+      return sendEphemeral(body.channel?.id, body.user.id, `Session started for ${action.value}. ${tracking}`, [{ type: 'section', text: { type: 'mrkdwn', text: `*${action.value.toUpperCase()} session started*\n${tracking}` } }, { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Open relevant guide' }, url: absolute(guide), action_id: 'wp_open_guide' }, { type: 'button', text: { type: 'plain_text', text: 'Start recording' }, url: config.lapseRecordingUrl, action_id: 'wp_open_lapse' }] }]);
     }
     case 'wp_finish_session': {
       if (!user) return showNotice(body, { title: 'Connect Hack Club', text: 'Connect Hack Club first.' });
@@ -465,7 +485,7 @@ async function handleView(body) {
       }
       await store.recordEvent({ type: 'session_started', slackId: body.user.id, projectId: current.project.id, metadata: { sessionId: session.id, focus } });
       await publishHome(body.user.id);
-      await slack('views.update', { view_id: body.view.id, view: sessionStartedModal({ focus, guideUrl: absolute(guideFor(focus)), lapseUrl: ['pcb', 'chassis'].includes(focus) ? config.lapseUrl : '', permalink: sessionPermalink(await store.getSession(session.id)) }) });
+      await slack('views.update', { view_id: body.view.id, view: sessionStartedModal({ focus, guideUrl: absolute(guideFor(focus)), lapseUrl: ['pcb', 'chassis'].includes(focus) ? config.lapseRecordingUrl : '', permalink: sessionPermalink(await store.getSession(session.id)) }) });
     });
   }
   if (callback === 'wp_project_create') {
