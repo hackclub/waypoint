@@ -149,12 +149,6 @@ async function showNotice(body, { title, text, buttons = [] }) {
   return sendEphemeral(body.channel?.id, body.user.id, text, buttons.length ? [{ type: 'actions', elements: buttons }] : undefined);
 }
 
-async function refreshMissionControl(body, user = undefined, projects = undefined) {
-  const state = user === undefined ? await participant(body.user.id) : { user, projects };
-  if (inModal(body)) return slack('views.update', { view_id: body.view.id, hash: body.view.hash, view: missionControlFor(state.user, state.projects, body.user.id) });
-  return publishHome(body.user.id);
-}
-
 async function openConnectLink(body, kind) {
   if (!config.appSecret) throw new Error('WAYPOINT_APP_SECRET is not configured');
   const ready = kind === 'auth' ? integrationStatus().auth : kind === 'hackatime' ? integrationStatus().hackatime : integrationStatus().lapse;
@@ -219,8 +213,6 @@ async function handleAction(body) {
     case 'wp_nps':
       await store.recordEvent({ type: 'nps_opened', slackId: body.user.id });
       return config.npsUrl ? showNotice(body, { title: 'Thank you', text: 'Thanks for helping make Waypoint better.', buttons: [linkAction('Open NPS survey', 'wp_open_nps', config.npsUrl)] }) : undefined;
-    case 'wp_refresh_mission_control':
-      return refreshMissionControl(body, user, projects);
     default: return undefined;
   }
 }

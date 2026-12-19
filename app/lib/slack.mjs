@@ -60,7 +60,7 @@ export function missionControlModal({ authConnected, hackatimeConnected, lapseCo
       ...(setup.length ? [{ type: 'actions', elements: setup }] : []),
       { type: 'divider' },
       { type: 'actions', elements: [button('Start PCB work', 'wp_start_pcb', 'pcb'), button('Start chassis work', 'wp_start_chassis', 'chassis'), button('Start software work', 'wp_start_software', 'software')] },
-      { type: 'actions', elements: [button('My progress', 'wp_status'), button('Finish a session', 'wp_finish_session'), button('Submit robot', 'wp_submit'), ...(npsUrl ? [button('Share feedback', 'wp_nps')] : []), button('Refresh', 'wp_refresh_mission_control')] },
+      { type: 'actions', elements: [button('My progress', 'wp_status'), button('Finish a session', 'wp_finish_session'), button('Submit robot', 'wp_submit'), ...(npsUrl ? [button('Share feedback', 'wp_nps')] : [])] },
     ],
   };
 }
