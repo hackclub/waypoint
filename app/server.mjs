@@ -130,7 +130,10 @@ async function openConnectLink(body, kind) {
 async function handleAction(body) {
   const action = body.actions?.[0];
   if (!action || !store.isConfigured()) return;
-  if (body.channel && !isWaypointChannel(body.channel)) {
+  // Slack can omit a private channel's name in an interaction payload. The
+  // originating slash command has already checked its name, so only reject
+  // interactions when Slack actually supplies a non-Waypoint channel name.
+  if (body.channel?.name && !isWaypointChannel(body.channel)) {
     return sendEphemeral(body.channel.id, body.user.id, 'ROSie only works in channels with “waypoint” in the channel name.');
   }
   const { user, projects } = await participant(body.user.id);
