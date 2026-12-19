@@ -1,5 +1,6 @@
 import { config } from '../config.mjs';
-import { pick, rosieCopy } from './copy.mjs';
+import { dialogue, pick, pickDialogue, rosieCopy } from './copy.mjs';
+import { emoji, withEmoji } from './emoji.mjs';
 
 const slackApi = 'https://slack.com/api';
 const limit = (text, max = 3000) => String(text || '').slice(0, max);
@@ -14,7 +15,7 @@ export const divider = () => ({ type: 'divider' });
 export const confirm = ({ title, text, confirm: approve, deny, style = 'danger' }) => ({ title: plain(title, 100), text: markdown(text), confirm: plain(approve, 30), deny: plain(deny, 30), style });
 export const button = (text, action_id, value, style, confirmation) => ({ type: 'button', text: plain(text, 75), action_id, ...(value !== undefined && { value: String(value) }), ...(style && { style }), ...(confirmation && { confirm: confirmation }) });
 export const linkButton = (text, action_id, url, style) => ({ type: 'button', text: plain(text, 75), action_id, url, ...(style && { style }) });
-export const overflow = (action_id, options) => ({ type: 'overflow', action_id, options: options.slice(0, 5).map(({ text, value }) => ({ text: plain(text, 75), value: String(value) })) });
+export const overflow = (action_id, options) => ({ type: 'overflow', action_id, options: options.slice(0, 5).map(({ text, value, url }) => ({ text: plain(text, 75), value: String(value), ...(url && { url }) })) });
 export const actions = (elements) => ({ type: 'actions', elements: elements.filter(Boolean).slice(0, 5) });
 const input = ({ id, label, hint, optional = false, element }) => ({ type: 'input', block_id: id, label: plain(label), ...(hint && { hint: plain(hint, 2000) }), ...(optional && { optional: true }), element });
 // The native close control always exits the private menu; in-product buttons
@@ -39,18 +40,21 @@ export function isWaypointChannel(channel) {
   return String(name).toLowerCase().includes('waypoint');
 }
 
-export function loadingModal(message = pick(rosieCopy.loading)) {
-  return modal({ callback_id: 'wp_loading', title: 'Waypoint', blocks: [header('ROSie is looking!'), section(escapeMrkdwn(message)), context(['this stays private to you'])] });
+export function loadingModal(entry = pickDialogue(dialogue.loadingRobot)) {
+  return modal({ callback_id: 'wp_loading', title: 'Your Waypoint', blocks: [header('ROSie is looking!'), section(escapeMrkdwn(withEmoji(entry))) ] });
 }
 
 export function onboardingModal(state, { connectUrls = {}, guidesUrl = '' } = {}) {
-  if (state.stage === 'NEW') return modal({ callback_id: 'wp_onboarding', title: 'Welcome to Waypoint', blocks: [header('haii!!'), section(pick(rosieCopy.welcomes)), actions([button("Let's build a robot!", 'wp_begin_onboarding', undefined, 'primary'), guidesUrl && linkButton('Build guides', 'wp_open_guides', guidesUrl)])] });
+  if (state.stage === 'NEW') {
+    const entry = pickDialogue(dialogue.welcome);
+    return modal({ callback_id: 'wp_onboarding', title: 'Welcome to Waypoint', blocks: [header('haii!!'), section(withEmoji(entry)), actions([button("Let's build a robot!", 'wp_begin_onboarding', undefined, 'primary'), guidesUrl && linkButton('Build guides', 'wp_open_guides', guidesUrl)])] });
+  }
   const screens = {
-    NEEDS_AUTH: ['step 1 of 4', 'first, who are you?', 'connect Hack Club so I can identify you and check Waypoint access privately.', 'Connect Hack Club', connectUrls.auth],
-    ELIGIBILITY_PENDING: ['step 1 of 4', "we're checking your access", 'your Hack Club account is connected. the program team needs to finish this check before you can build.', 'Reconnect Hack Club', connectUrls.auth],
-    NEEDS_HACKATIME: ['step 2 of 4', "let's keep track of code!", 'connect Hackatime now. you can link a code project later, after Hackatime has found one.', 'Connect Hackatime', connectUrls.hackatime],
-    NEEDS_LAPSE: ['step 3 of 4', "robots aren't made entirely in code...", "connect Lapse for PCB and chassis work. you'll privately choose a recording when you finish a build.", 'Connect Lapse', connectUrls.lapse],
-    NEEDS_PROJECT: ['step 4 of 4', 'every robot needs a name!', 'pick a name for your one Waypoint robot. you can add a repository later in Settings.', 'Name my robot', ''],
+    NEEDS_AUTH: ['1 of 4', "first, let's meet!", emoji.rosie + " connect your Hack Club account so i know who i'm building with.", 'Connect Hack Club', connectUrls.auth],
+    ELIGIBILITY_PENDING: ['1 of 4', "we're checking your access", emoji.explain + ' your Hack Club account is connected. the program team needs to finish this check before you can build.', 'Reconnect Hack Club', connectUrls.auth],
+    NEEDS_HACKATIME: ['2 of 4', "let's get your code tracked!", emoji.software + " you don't need to have written any code yet. we'll link your projects later.", 'Connect Hackatime', connectUrls.hackatime],
+    NEEDS_LAPSE: ['3 of 4', 'robots need more than code!', emoji.explain + " we'll use Lapse to record your PCB and chassis work.", 'Connect Lapse', connectUrls.lapse],
+    NEEDS_PROJECT: ['4 of 4', 'every robot needs a name!', emoji.question + ' what should we call yours?', 'Name my robot', ''],
   };
   const [step, title, body, label, url] = screens[state.stage] || screens.NEEDS_AUTH;
   const action = url ? linkButton(label, `wp_open_${state.stage.toLowerCase()}`, url, 'primary') : button(label, 'wp_create_project', undefined, 'primary');
@@ -87,6 +91,31 @@ export function missionControlModal(state, { guidesUrl = '', npsUrl = '' } = {})
   return modal({ callback_id: 'wp_mission_control', title: 'Waypoint', blocks });
 }
 
+// The participant's main surface deliberately exposes the three kinds of
+// building directly. Generic category selection is retained for App Home.
+export function waypointDashboard(state, { guideUrls = {} } = {}) {
+  const project = state.project?.fields || {};
+  const firstName = String(state.user?.fields?.Name || 'builder').trim().split(/\s+/)[0] || 'builder';
+  const active = state.activeSession;
+  const hello = pickDialogue(dialogue.returning);
+  const blocks = [header('Your Waypoint'), section(`${hello.emoji} hi ${escapeMrkdwn(firstName)}! ${escapeMrkdwn(hello.text)}`), section(`*${escapeMrkdwn(project['Project Name'] || 'your robot')}*\n*Time spent building:* ${duration(project['Tracked Seconds'])}`)];
+  if (active) {
+    const session = active.fields;
+    blocks.push(section(`*Current build: ${titleCase(session.Focus)}*\n${escapeMrkdwn(session.Goal || 'your saved build goal')}`));
+    if (session['Slack Channel ID'] && session['Slack Message TS']) blocks.push(actions([active.permalink && linkButton('My build thread', 'wp_open_session_thread', active.permalink, 'primary'), button('Finish building', 'wp_finish_session', active.id), button('Cancel session', 'wp_confirm_cancel', active.id, 'danger', cancelBuildConfirm())]));
+    else blocks.push(section(`${emoji.explain} I couldn't find the public build thread, but your work is safe.`), actions([button('Restore build thread', 'wp_recover_session', active.id, 'primary'), button('Cancel session', 'wp_confirm_cancel', active.id, 'danger', cancelBuildConfirm())]));
+  } else {
+    blocks.push(context([`${emoji.explain} PCB comes first because its interfaces and mounting points guide the chassis and software. build any part whenever it makes sense.`]));
+    const categories = [['PCB', "Design your robot's electronics.", 'pcb', 'PCB guide'], ['Chassis', 'Give your electronics a home.', 'chassis', 'Chassis guide'], ['Software', 'Build the starter ROS 2 package.', 'software', 'ROS 2 guide']];
+    for (const [name, body, focus, guideLabel] of categories) {
+      const guide = guideUrls[focus];
+      blocks.push(section(`*${name}*\n${body}${guide ? ` · <${guide}|${guideLabel}>` : ''}`, button(`Build ${name}`, `wp_build_${focus}`, undefined, focus === 'pcb' ? 'primary' : undefined)));
+    }
+  }
+  blocks.push(actions([button('My progress', 'wp_status'), button('Settings', 'wp_settings'), overflow('wp_more', [{ text: 'Build guides', value: 'guides' }, { text: 'Ship my robot', value: 'submission' }, { text: 'Feedback', value: 'feedback' }, { text: 'Help', value: 'help' }])]));
+  return modal({ callback_id: 'wp_mission_control', title: 'Your Waypoint', blocks });
+}
+
 // App Home is a compact launch surface, not a copied modal. It deliberately
 // keeps the next action visible while /waypoint remains the full dashboard.
 export function appHomeBlocks(state) {
@@ -108,7 +137,16 @@ const workOptions = [['PCB design', 'Design the electronics for your robot.', 'p
 export function startSessionModal({ defaultFocus = 'pcb', goal = '' } = {}) {
   const options = workOptions.map(([text, description, value]) => ({ text: plain(text), description: plain(description, 75), value }));
   const initialOption = options.find((option) => option.value === defaultFocus) || options[0];
-  return modal({ callback_id: 'wp_start_session', title: 'Start building', submit: 'Start building', metadata: { defaultFocus: initialOption.value }, blocks: [header('what are we working on today?'), input({ id: 'focus', label: 'work category', element: { type: 'radio_buttons', action_id: 'value', initial_option: initialOption, options } }), input({ id: 'goal', label: "what's the plan?", hint: 'A short meaningful goal. Your goal and written completion update will be public.', element: { type: 'plain_text_input', action_id: 'value', initial_value: goal, max_length: 300 } }), context(['PCB/chassis: record with Lapse and attach it when you finish. Software: keep Hackatime running — work outside sessions still counts.'])] });
+  return modal({ callback_id: 'wp_start_session', title: 'Start building', submit: 'Start building', metadata: { defaultFocus: initialOption.value }, blocks: [header('what are we working on today?'), input({ id: 'focus', label: 'work category', element: { type: 'radio_buttons', action_id: 'value', initial_option: initialOption, options } }), input({ id: 'goal', label: "what's the plan?", hint: 'A short meaningful goal. Your goal and written completion update will be public.', element: { type: 'plain_text_input', action_id: 'value', initial_value: goal, max_length: 300 } }), context(['PCB/chassis: record with Lapse and attach it when you finish.\nSoftware: just have Hackatime in your code editor!'])] });
+}
+
+export function categoryStartModal(focus, { guideUrl = '' } = {}) {
+  const details = {
+    pcb: { title: 'PCB', entry: pickDialogue(dialogue.pcb), tracking: 'Record with Lapse, then attach the recording when you finish.', guide: 'PCB guide' },
+    chassis: { title: 'Chassis', entry: pickDialogue(dialogue.chassis), tracking: 'Record with Lapse, then attach the recording when you finish.', guide: 'Chassis guide' },
+    software: { title: 'Software', entry: pickDialogue(dialogue.software), tracking: 'Keep Hackatime running while you code. Work outside this build session still counts.', guide: 'ROS 2 guide' },
+  }[focus] || { title: 'Build', entry: pickDialogue(dialogue.pcb), tracking: '', guide: 'Build guide' };
+  return modal({ callback_id: 'wp_start_session', title: `Build ${details.title}`, submit: 'Start building', metadata: { fixedFocus: focus }, blocks: [header(`Build ${details.title}`), section(withEmoji(details.entry)), input({ id: 'goal', label: "what's the plan?", hint: 'A short meaningful goal. Your goal and written completion update will be public.', element: { type: 'plain_text_input', action_id: 'value', max_length: 300 } }), context([details.tracking]), ...(guideUrl ? [actions([linkButton(details.guide, 'wp_open_guide', guideUrl)])] : [])] });
 }
 
 export function sessionModal({ session, prompt, initial = {}, error = '' }) {
@@ -140,11 +178,15 @@ export function workHistoryModal(rows, page = 0) {
   return modal({ callback_id: 'wp_work_history', title: 'Work history', blocks });
 }
 
-export function settingsModal(state) {
+export function settingsModal(state, { connectUrls = {} } = {}) {
   const project = state.project?.fields || {}; const user = state.user?.fields || {}; const rows = [['Hack Club', Boolean(user['Hack Club ID']), 'auth'], ['Hackatime', Boolean(user['Hackatime Token']), 'hackatime'], ['Lapse', Boolean(user['Lapse Token']), 'lapse']];
   const blocks = [header('settings'), section(`*${escapeMrkdwn(project['Project Name'] || 'Your robot')}*\n${project['Repo URL'] ? 'Repository connected' : 'No GitHub repository yet.'}`, button('Edit robot', 'wp_edit_robot', undefined, 'primary')), divider(), header('connected accounts')];
-  for (const [name, connected, key] of rows) blocks.push(section(`*${name}*\n${connected ? 'Connected' : 'Needs reconnection'}`, overflow('wp_account_menu', [{ text: `Manage ${name}`, value: key }])));
-  blocks.push(divider(), section('*Hackatime projects*\nLink detected code projects when you start coding. Hardware work never needs a Hackatime project.', button('Manage projects', 'wp_edit_tracking')), actions([button('Back to Mission Control', 'wp_back_mission')]));
+  for (const [name, connected, key] of rows) {
+    const accountOptions = [{ text: connected ? `Reconnect ${name}` : `Connect ${name}`, value: `connect:${key}`, url: connectUrls[key] }];
+    if (connected) accountOptions.push({ text: `Disconnect ${name}`, value: `disconnect:${key}` });
+    blocks.push(section(`*${name}*\n${connected ? 'Connected' : 'Needs reconnection'}`, overflow('wp_account_menu', accountOptions)));
+  }
+  blocks.push(divider(), section('*Your robot*\nRename it or add the repository whenever you have one.', button('Rename robot', 'wp_edit_robot')), section('*Hackatime projects*\nLink detected code projects when you start coding.', button('Link Hackatime projects', 'wp_edit_tracking')), actions([button('Back to Your Waypoint', 'wp_back_mission')]));
   return modal({ callback_id: 'wp_settings', title: 'Settings', blocks });
 }
 
@@ -179,7 +221,7 @@ const exampleSession = { id: 'recSession', permalink: 'https://slack.com/archive
 const examplePrompt = { label: 'what did you get done? did you run into any problems?', hint: 'tell ROSie what changed.' };
 export const blockKitPreviews = {
   welcome: onboardingModal({ stage: 'NEW' }), onboardingAuth: onboardingModal({ stage: 'NEEDS_AUTH' }, { connectUrls: { auth: 'https://example.com/auth' } }), onboardingHackatime: onboardingModal({ stage: 'NEEDS_HACKATIME' }, { connectUrls: { hackatime: 'https://example.com/hackatime' } }), onboardingLapse: onboardingModal({ stage: 'NEEDS_LAPSE' }, { connectUrls: { lapse: 'https://example.com/lapse' } }), onboardingRobot: onboardingModal({ stage: 'NEEDS_PROJECT' }),
-  missionNew: missionControlModal(exampleState()), missionReturning: missionControlModal(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', 'Tracked Seconds': 7200, 'PCB Seconds': 1200 } } })), missionActive: missionControlModal(exampleState({ activeSession: exampleSession })), startBuilding: startSessionModal(),
+  missionNew: waypointDashboard(exampleState(), { guideUrls: { pcb: 'https://example.com/pcb', chassis: 'https://example.com/chassis', software: 'https://example.com/software' } }), missionReturning: waypointDashboard(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', 'Tracked Seconds': 7200, 'PCB Seconds': 1200 } } }), { guideUrls: { pcb: 'https://example.com/pcb', chassis: 'https://example.com/chassis', software: 'https://example.com/software' } }), missionActive: waypointDashboard(exampleState({ activeSession: exampleSession })), startBuilding: startSessionModal(), startPcb: categoryStartModal('pcb', { guideUrl: 'https://example.com/pcb' }), startChassis: categoryStartModal('chassis', { guideUrl: 'https://example.com/chassis' }), startSoftware: categoryStartModal('software', { guideUrl: 'https://example.com/software' }),
   publicActive: { type: 'home', blocks: publicSessionBlocks({ slackId: 'U123', robotName: 'Little Explorer', focus: 'pcb', goal: 'Design the motor controller circuit.', sessionId: 'recSession', guideUrl: 'https://example.com/guide', lapseUrl: 'https://lapse.hackclub.com' }) }, finishPcb: sessionModal({ session: exampleSession, prompt: examplePrompt }), finishChassis: sessionModal({ session: { ...exampleSession, fields: { ...exampleSession.fields, Focus: 'chassis' } }, prompt: examplePrompt }), finishSoftware: sessionModal({ session: { ...exampleSession, fields: { ...exampleSession.fields, Focus: 'software' } }, prompt: examplePrompt }), missingLapse: noticeModal({ title: 'Add a Lapse recording', text: 'Finish and publish a Lapse recording, then open Finish building again.' }), completedPublic: { type: 'home', blocks: publicSessionBlocks({ slackId: 'U123', robotName: 'Little Explorer', focus: 'pcb', goal: 'Design the motor controller circuit.', sessionStatus: 'Completed', sessionId: 'recSession' }) },
   progress: progressModal(exampleState(), { recent: [{ ...exampleSession, fields: { ...exampleSession.fields, Progress: 'Finished the motor controller schematic.', 'Finished At': '2026-01-01T00:00:00Z' } }] }), workHistory: workHistoryModal([{ ...exampleSession, fields: { ...exampleSession.fields, Progress: 'Finished the motor controller schematic.', 'Finished At': '2026-01-01T00:00:00Z' } }]), settings: settingsModal(exampleState({ user: { fields: { 'Hack Club ID': '1', 'Hackatime Token': 'token', 'Lapse Token': 'token' } } })), tracking: trackingModal({ id: 'recProject', fields: { 'Hackatime Projects': '["robot-firmware"]' } }), submission: submissionModal({ filloutUrl: 'https://example.com/submit' }), underReview: missionControlModal(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', Status: 'Under review' } } })), changesRequested: missionControlModal(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', Status: 'Changes requested', 'Reviewer Feedback': 'Please include the ROS 2 package.' } } })),
 };

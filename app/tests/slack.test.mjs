@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { blockKitPreviews, duration, isWaypointChannel, missionControlModal, onboardingBlocks, publicSessionBlocks, sessionModal, startSessionModal, trackingModal } from '../lib/slack.mjs';
+import { blockKitPreviews, categoryStartModal, duration, isWaypointChannel, missionControlModal, onboardingBlocks, publicSessionBlocks, sessionModal, startSessionModal, trackingModal, waypointDashboard } from '../lib/slack.mjs';
 
 test('limits ROSie to channels whose names contain waypoint', () => {
   assert.equal(isWaypointChannel('waypoint-general'), true);
@@ -59,4 +59,12 @@ test('Hackatime linking uses Slack external selection rather than free text', ()
   const element = trackingModal({ id: 'recProject', fields: { 'Hackatime Projects': '["firmware"]' } }).blocks.find((block) => block.block_id === 'projects').element;
   assert.equal(element.type, 'multi_external_select');
   assert.equal(element.initial_options[0].value, 'firmware');
+});
+
+test('dashboard categories open a category-specific goal form without a second selection', () => {
+  const dashboard = waypointDashboard({ user: { fields: { Name: 'Alex' } }, project: { fields: { 'Project Name': 'Testbot' } } });
+  assert.ok(JSON.stringify(dashboard.blocks).includes('wp_build_pcb'));
+  const view = categoryStartModal('pcb');
+  assert.equal(view.blocks.some((block) => block.block_id === 'focus'), false);
+  assert.equal(JSON.parse(view.private_metadata).fixedFocus, 'pcb');
 });

@@ -1,4 +1,6 @@
 
+import { emoji } from './emoji.mjs';
+
 /**
  * ROSie dialogue.
  *
@@ -14,6 +16,32 @@ export function pick(options, random = Math.random) {
 
   return options[Math.floor(random() * options.length)];
 }
+
+export function pickDialogue(options, random = Math.random) {
+  return pick(options, random);
+}
+
+// Stable control labels live in Block Kit builders. This registry is for
+// participant-facing character dialogue only, so variants can be edited
+// without accidentally changing a functional instruction.
+export const dialogue = {
+  welcome: [{ emoji: emoji.welcome, text: "haii frenn!! i'm ROSie! i'm really bad at finding my way around, so i've decided to build robots that can explore for me. wanna help me make one?" }],
+  returning: [{ emoji: emoji.rosie, text: 'hey, welcome back!' }, { emoji: emoji.rosie, text: 'ooo, you’re back!' }],
+  loadingRobot: [{ emoji: emoji.loading, text: "one sec, i'm finding your robot..." }],
+  loadingLapse: [{ emoji: emoji.question, text: "lemme find your Lapse recordings..." }],
+  loadingHackatime: [{ emoji: emoji.software, text: "checking how much code you've been writing..." }],
+  publishing: [{ emoji: emoji.start, text: 'putting your build up in #waypoint...' }],
+  saving: [{ emoji: emoji.waypoint, text: "saving what you've made..." }],
+  pcb: [{ emoji: emoji.welcome, text: 'ooo, electronics!!' }],
+  chassis: [{ emoji: emoji.start, text: 'time to give our robot a body!' }],
+  software: [{ emoji: emoji.software, text: "let's teach our robot some tricks!" }],
+  completion: [{ emoji: emoji.question, text: 'what did you get done? did anything get in your way?' }, { emoji: emoji.question, text: "how'd it go? tell us what worked and what didn't." }, { emoji: emoji.question, text: 'what did you figure out today?' }],
+  celebration: [{ emoji: emoji.completion, text: 'nice work!! our little robot is getting closer.' }, { emoji: emoji.completion, text: 'that was a real step forward!' }],
+  encouragement: [{ emoji: emoji.encouragement, text: 'robots can be stubborn sometimes. drop your questions in the thread if you need a hand.' }],
+  recovery: [{ emoji: emoji.explain, text: 'your build is safe. let’s get its thread back.' }],
+  submission: [{ emoji: emoji.finalSubmission, text: 'almost there! check the requirements, then tell the program team your robot is ready for review.' }],
+  approved: [{ emoji: emoji.approved, text: 'your robot has been approved!!' }],
+};
 
 export const rosieCopy = {
   welcomes: [

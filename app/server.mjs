@@ -9,7 +9,7 @@ import { config, integrationStatus } from './config.mjs';
 import { sessionCompletionPrompt } from './lib/copy.mjs';
 import { readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { adminPage, escapeHtml } from './lib/html.mjs';
-import { accountModal, appHomeBlocks, button, completionSavedModal, escapeMrkdwn, isWaypointChannel, linkAction, loadingModal, missionControlModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionModal, sessionStartedModal, settingsModal, slack, startSessionModal, submissionModal, trackingModal, value, workHistoryModal } from './lib/slack.mjs';
+import { accountModal, appHomeBlocks, button, categoryStartModal, completionSavedModal, escapeMrkdwn, isWaypointChannel, linkAction, loadingModal, missionControlModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionModal, sessionStartedModal, settingsModal, slack, startSessionModal, submissionModal, trackingModal, value, waypointDashboard, workHistoryModal } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
 import { getParticipantState } from './lib/participant-state.mjs';
@@ -41,7 +41,9 @@ function viewErrors(body) {
   const callback = body.view?.callback_id;
   if (callback === 'wp_start_session') {
     const errors = {};
-    if (!['pcb', 'chassis', 'software'].includes(selected(body.view.state, 'focus'))) errors.focus = 'Choose what you are building.';
+    const metadata = JSON.parse(body.view.private_metadata || '{}');
+    const focus = metadata.fixedFocus || selected(body.view.state, 'focus');
+    if (!['pcb', 'chassis', 'software'].includes(focus)) errors.focus = 'Choose what you are building.';
     if (value(body.view.state, 'goal', 'value').trim().length < 4) errors.goal = 'Tell ROSie a short, meaningful plan.';
     return errors;
   }
@@ -111,7 +113,7 @@ function viewForState(state, slackId) {
   if (state.stage === 'BLOCKED') return noticeModal({ title: 'Waypoint access paused', text: 'your Waypoint access is paused. please contact the program team for help.' });
   if (!['READY_TO_BUILD', 'ACTIVE_SESSION'].includes(state.stage)) return onboardingModal(state, { connectUrls, guidesUrl: config.guidesUrl });
   if (state.activeSession) state.activeSession = { ...state.activeSession, permalink: sessionPermalink(state.activeSession) };
-  return missionControlModal(state, { guidesUrl: config.guidesUrl, npsUrl: config.npsUrl });
+  return waypointDashboard(state, { guideUrls: { pcb: absolute('/guides/pcb-guide'), chassis: absolute('/guides/chassis-guide'), software: absolute('/guides/ros2-package-guide') } });
 }
 
 async function refreshSurface(slackId, viewId = '') {
@@ -252,6 +254,11 @@ async function handleAction(body) {
     const defaultFocus = Number(field(project, 'PCB Seconds', 0)) > 0 ? (Number(field(project, 'Chassis Seconds', 0)) === 0 ? 'chassis' : Number(field(project, 'Hackatime Seconds', 0)) === 0 ? 'software' : 'pcb') : 'pcb';
     return replaceModal(body, startSessionModal({ defaultFocus }));
   }
+  if (actionId.startsWith('wp_build_')) {
+    const focus = actionId.slice('wp_build_'.length);
+    if (!['pcb', 'chassis', 'software'].includes(focus) || participantState.stage !== 'READY_TO_BUILD') return showNotice(body, { title: 'Finish setup first', text: 'finish Waypoint setup before starting a public build.' });
+    return replaceModal(body, categoryStartModal(focus, { guideUrl: absolute(guideFor(focus)) }));
+  }
   if (actionId === 'wp_finish_session') return finishModalFor(body, actionValue || activeSession?.id);
   if (actionId === 'wp_recover_session') {
     const session = await store.getSession(action.value);
@@ -276,10 +283,10 @@ async function handleAction(body) {
   }
   if (actionId === 'wp_back_mission') return refreshSurface(body.user.id, body.view?.id);
   if (actionId === 'wp_edit_robot') return project ? replaceModal(body, projectModal(project)) : undefined;
-  if (actionId === 'wp_settings') return replaceModal(body, settingsModal(participantState));
+  if (actionId === 'wp_settings') return replaceModal(body, settingsModal(participantState, { connectUrls: accountUrls(body.user.id) }));
   if (actionId === 'wp_edit_tracking') {
     if (!project) return showNotice(body, { title: 'Name your robot first', text: 'Give your robot a name before linking code projects.' });
-    await replaceModal(body, loadingModal('looking through your Hackatime projects...'));
+    await replaceModal(body, loadingModal({ emoji: ':dozer-matrix:', text: "checking how much code you've been writing..." }));
     const detected = await store.hackatimeProjectsForUser(user);
     return slack('views.update', { view_id: body.view.id, view: trackingModal(project, { empty: detected.length === 0 }) });
   }
@@ -295,9 +302,11 @@ async function handleAction(body) {
   }
   if (actionId === 'wp_status') return replaceModal(body, progressModal(participantState, { recent: await workHistory(project), review: field(project, 'Reviewer Feedback') || '' }));
   if (actionId === 'wp_account_menu') {
-    if (!['auth', 'hackatime', 'lapse'].includes(actionValue)) return;
-    const connected = actionValue === 'auth' ? Boolean(field(user, 'Hack Club ID')) : actionValue === 'hackatime' ? Boolean(field(user, 'Hackatime Token')) : Boolean(field(user, 'Lapse Token'));
-    return replaceModal(body, accountModal({ provider: actionValue, connected, connectUrl: accountUrls(body.user.id)[actionValue] }));
+    const [operation, provider] = String(actionValue || '').split(':');
+    if (!['auth', 'hackatime', 'lapse'].includes(provider)) return;
+    const connected = provider === 'auth' ? Boolean(field(user, 'Hack Club ID')) : provider === 'hackatime' ? Boolean(field(user, 'Hackatime Token')) : Boolean(field(user, 'Lapse Token'));
+    if (operation === 'disconnect') return replaceModal(body, accountModal({ provider, connected, connectUrl: accountUrls(body.user.id)[provider] }));
+    return undefined;
   }
   if (actionId === 'wp_disconnect_provider') {
     if (!['auth', 'hackatime', 'lapse'].includes(actionValue)) return;
@@ -384,7 +393,8 @@ async function handleView(body) {
   const { user } = state;
   if (!user) return;
   if (callback === 'wp_start_session') {
-    const focus = selected(body.view.state, 'focus');
+    const metadata = JSON.parse(body.view.private_metadata || '{}');
+    const focus = metadata.fixedFocus || selected(body.view.state, 'focus');
     const goal = value(body.view.state, 'goal', 'value').trim();
     if (!['pcb', 'chassis', 'software'].includes(focus) || goal.length < 4) throw new Error('Choose PCB, chassis, or software and write a short goal before starting.');
     if (state.stage !== 'READY_TO_BUILD' || !state.project) throw new Error('Finish Waypoint setup before starting a build session.');
@@ -418,7 +428,7 @@ async function handleView(body) {
     if (!project || !(field(project, 'Participant', []) || []).includes(user.id)) throw new Error('That robot is no longer available.');
     await store.updateProject(project.id, { name: value(body.view.state, 'name', 'value'), repoUrl: value(body.view.state, 'repo', 'value') });
     await publishHome(body.user.id);
-    await slack('views.update', { view_id: body.view.id, view: settingsModal(await getParticipantState(body.user.id)) });
+    await slack('views.update', { view_id: body.view.id, view: settingsModal(await getParticipantState(body.user.id), { connectUrls: accountUrls(body.user.id) }) });
   }
   if (callback === 'wp_milestones') {
     throw new Error('Manual component milestones are no longer part of Waypoint. Use a build session or the official submission flow.');
@@ -435,7 +445,7 @@ async function handleView(body) {
     await store.syncProjectTime(await store.getProject(project.id), user).catch(() => undefined);
     await store.recordEvent({ type: 'hackatime_projects_updated', slackId: body.user.id, projectId: project.id, metadata: { count: chosen.length } });
     await publishHome(body.user.id);
-    await slack('views.update', { view_id: body.view.id, view: settingsModal(await getParticipantState(body.user.id)) });
+    await slack('views.update', { view_id: body.view.id, view: settingsModal(await getParticipantState(body.user.id), { connectUrls: accountUrls(body.user.id) }) });
   }
   if (callback === 'wp_session_finish') {
     const metadata = JSON.parse(body.view.private_metadata || '{}');
@@ -746,7 +756,7 @@ async function handler(request, response) {
           const errors = viewErrors(body);
           if (Object.keys(errors).length) return json(response, 200, { response_action: 'errors', errors });
           const processing = ['wp_start_session', 'wp_session_finish', 'wp_project_create'].includes(body.view?.callback_id);
-          json(response, 200, processing ? { response_action: 'update', view: loadingModal('one sec, I am saving that for you...') } : {});
+          json(response, 200, processing ? { response_action: 'update', view: loadingModal({ emoji: ':waypoint-spin:', text: "saving what you've made..." }) } : {});
           void handleView(body).catch(async (error) => {
             console.error('Waypoint view submission failed', error);
             if (!body.view?.id) return;
