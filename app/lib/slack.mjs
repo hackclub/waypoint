@@ -32,6 +32,18 @@ export async function slack(method, body) {
   return result;
 }
 
+export async function slackGet(method, params = {}) {
+  if (!config.slack.botToken) throw new Error('SLACK_BOT_TOKEN is not configured');
+  const url = new URL(`${slackApi}/${method}`);
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
+  }
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${config.slack.botToken}` } });
+  const result = await response.json();
+  if (!result.ok) throw new Error(`Slack ${method}: ${result.error || response.status}`);
+  return result;
+}
+
 export function isWaypointChannel(channel) {
   const id = typeof channel === 'object' ? channel?.id : '';
   if (id && (id === config.slack.communityChannelId || config.slack.allowedChannelIds.has(id))) return true;

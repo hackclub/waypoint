@@ -9,7 +9,7 @@ import { config, integrationStatus } from './config.mjs';
 import { dialogue, pickDialogue } from './lib/copy.mjs';
 import { readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { adminPage, escapeHtml } from './lib/html.mjs';
-import { accountModal, appHomeBlocks, button, categoryStartModal, escapeMrkdwn, isWaypointChannel, lapseAttachmentModal, linkAction, loadingModal, missionControlModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionStartedModal, settingsModal, slack, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, value, waypointDashboard, workHistoryModal } from './lib/slack.mjs';
+import { accountModal, appHomeBlocks, button, categoryStartModal, escapeMrkdwn, isWaypointChannel, lapseAttachmentModal, linkAction, loadingModal, missionControlModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionStartedModal, settingsModal, slack, slackGet, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, value, waypointDashboard, workHistoryModal } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
 import { getParticipantState } from './lib/participant-state.mjs';
@@ -364,6 +364,30 @@ async function completeThreadSession(sessionId) {
   return { completed: true, trackingError };
 }
 
+async function recoverThreadCompletionReply(session, user) {
+  if (field(session, 'Completion Reply TS')) return false;
+  const replies = await slackGet('conversations.replies', {
+    channel: field(session, 'Slack Channel ID'),
+    ts: field(session, 'Slack Message TS'),
+    limit: 100,
+  });
+  const promptTs = Number(field(session, 'Completion Prompt TS'));
+  const reply = (replies.messages || []).find((message) => message.user === field(user, 'Slack ID')
+    && !message.bot_id
+    && String(message.text || '').trim()
+    && Number(message.ts) > promptTs);
+  if (!reply) return false;
+  const readiness = store.completionReadiness({ ...session, fields: { ...session.fields, 'Completion Reply TS': reply.ts } });
+  await store.updateCompletion(session.id, {
+    Progress: String(reply.text).trim().slice(0, 1000),
+    'Completion Reply TS': reply.ts,
+    'Completion State': readiness.state,
+    'Completion Error': '',
+  });
+  await completeThreadSession(session.id);
+  return true;
+}
+
 async function beginThreadCompletion(body, requestedSessionId) {
   const session = await store.getSession(requestedSessionId);
   const { user } = session ? await completionContext(session) : {};
@@ -373,7 +397,14 @@ async function beginThreadCompletion(body, requestedSessionId) {
   return store.withParticipantLock(body.user.id, async () => {
     const current = await store.getSession(session.id);
     if (!activeSessionStatus(current)) return;
-    if (field(current, 'Completion Prompt TS')) return;
+    if (field(current, 'Completion Prompt TS')) {
+      try {
+        await recoverThreadCompletionReply(current, user);
+      } catch (error) {
+        console.warn('Could not recover a completion reply from Slack.', { sessionId: current.id, error: error.message });
+      }
+      return;
+    }
     const focus = String(field(current, 'Focus')).toLowerCase();
     const channel = field(current, 'Slack Channel ID');
     const rootTs = field(current, 'Slack Message TS');
@@ -1011,7 +1042,7 @@ async function handler(request, response) {
       if (body.type === 'url_verification') return json(response, 200, { challenge: body.challenge });
       json(response, 200, {});
       if (body.event?.type === 'app_home_opened') void publishHome(body.event.user).catch(console.error);
-      if (body.event?.type === 'message' && body.event?.channel_type === 'channel') void handleThreadMessage(body.event).catch((error) => console.error('Waypoint completion thread message failed', error));
+      if (body.event?.type === 'message' && ['channel', 'group'].includes(body.event?.channel_type)) void handleThreadMessage(body.event).catch((error) => console.error('Waypoint completion thread message failed', error));
       return;
     }
     if (request.method === 'POST' && url.pathname === '/webhooks/fillout') {
