@@ -9,6 +9,7 @@ import { config, integrationStatus } from './config.mjs';
 import { dialogue, pickDialogue } from './lib/copy.mjs';
 import { readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { adminPage, escapeHtml } from './lib/html.mjs';
+import { emoji } from './lib/emoji.mjs';
 import { accountModal, appHomeBlocks, button, categoryStartModal, escapeMrkdwn, isWaypointChannel, lapseAttachmentModal, linkAction, loadingModal, missionControlModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionStartedModal, settingsModal, slack, slackGet, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, value, waypointDashboard, workHistoryModal } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
@@ -409,7 +410,7 @@ async function beginThreadCompletion(body, requestedSessionId) {
     const channel = field(current, 'Slack Channel ID');
     const rootTs = field(current, 'Slack Message TS');
     if (!channel || !rootTs) throw new Error('The public build thread is missing. Recover it before finishing this build.');
-    const loading = await slack('chat.postMessage', { channel, thread_ts: rootTs, text: 'Preparing your Waypoint build update…', blocks: threadLoadingBlocks(pickDialogue(dialogue.loadingRobot)) });
+    const loading = await slack('chat.postMessage', { channel, thread_ts: rootTs, text: 'Preparing your Waypoint build update…', blocks: threadLoadingBlocks({ emoji: emoji.waypointSpin, text: "one sec, i'm getting everything ready..." }) });
     const question = completionQuestion(current);
     await store.updateCompletion(current.id, {
       'Completion State': 'Preparing', 'Completion Prompt': question.text, 'Completion Prompt TS': loading.ts,
@@ -446,7 +447,9 @@ async function handleThreadMessage(event) {
   // Ignore regular conversation immediately. We only inspect a session after a
   // human replies in a Waypoint thread.
   if (!event || event.subtype || event.bot_id || !event.user || !event.thread_ts || !String(event.text || '').trim()) return;
-  if (!isWaypointChannel({ id: event.channel }) && event.channel !== config.slack.fallbackCommunityChannel) return;
+  // This exact persisted-thread lookup is stricter than a configured channel
+  // name or ID. It also supports a fallback channel configured by name, whose
+  // incoming event naturally carries a different channel ID.
   const session = await store.completionSessionForThread(event.channel, event.thread_ts);
   if (!session || !activeSessionStatus(session) || !field(session, 'Completion Prompt TS')) return;
   const { user } = await completionContext(session);
