@@ -111,3 +111,9 @@ test('slow completion operations render one editable loading state and recoverab
   assert.match(JSON.stringify(threadLoadingBlocks({ emoji: ':waypoint-spin:', text: "saving what you've made..." })), /waypoint-spin/);
   assert.match(JSON.stringify(threadCompletionSavedBlocks({ focus: 'software', trackingError: 'provider timeout' })), /could not refresh tracked hours/);
 });
+
+test('build form uses the native footer Back control instead of a body back button', () => {
+  const view = categoryStartModal('software');
+  assert.equal(view.close.text, 'Back');
+  assert.equal(JSON.stringify(view.blocks).includes('Back to Your Waypoint'), false);
+});

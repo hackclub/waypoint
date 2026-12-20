@@ -505,13 +505,13 @@ async function handleAction(body) {
   if (actionId === 'wp_open_start') {
     if (participantState.stage !== 'READY_TO_BUILD') return showNotice(body, { title: 'Finish setup first', text: 'finish your Waypoint setup before starting a public build session.' });
     const focus = participantState.stageProgression?.recommended || 'pcb';
-    return replaceModal(body, categoryStartModal(focus, { guideUrl: absolute(guideFor(focus)) }));
+    return openModal(body, categoryStartModal(focus, { guideUrl: absolute(guideFor(focus)) }));
   }
   if (actionId.startsWith('wp_build_')) {
     const focus = actionId.slice('wp_build_'.length);
     if (participantState.stage !== 'READY_TO_BUILD') return showNotice(body, { title: 'Finish setup first', text: 'finish Waypoint setup before starting a public build.' });
     if (!stageIsAvailable(participantState, focus)) return showNotice(body, { title: 'Start with your PCB', text: 'Start a PCB build first, then come back to build your chassis or firmware.' });
-    return replaceModal(body, categoryStartModal(focus, { guideUrl: absolute(guideFor(focus)) }));
+    return openModal(body, categoryStartModal(focus, { guideUrl: absolute(guideFor(focus)) }));
   }
   if (actionId === 'wp_finish_session') return beginThreadCompletion(body, actionValue || activeSession?.id);
   if (actionId === 'wp_attach_lapse') return openLapseAttachment(body, actionValue || activeSession?.id);

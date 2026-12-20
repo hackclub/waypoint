@@ -229,7 +229,7 @@ export function categoryStartModal(focus, { guideUrl = '', goal = '' } = {}) {
   const links = [guideUrl && linkButton(details.guide, 'wp_open_guide', guideUrl)];
   if (['pcb', 'chassis'].includes(focus)) links.unshift(linkButton('Start recording', 'wp_open_lapse', config.lapseRecordingUrl));
   else links.unshift(linkButton('Open Hackatime', 'wp_open_hackatime', 'https://hackatime.hackclub.com'));
-  return modal({ callback_id: 'wp_start_session', title, submit: 'Start building', metadata: { fixedFocus: focus }, blocks: [section(withEmoji(details.entry)), input({ id: 'goal', label: 'what are you working on today?', hint: 'Your goal and finished build update will be shared in #waypoint.', element: { type: 'plain_text_input', action_id: 'value', multiline: true, initial_value: goal, placeholder: plain(details.placeholder), max_length: 300 } }), context([details.tracking]), actions(links), actions([button('Back to Your Waypoint', 'wp_back_mission')])] });
+  return modal({ callback_id: 'wp_start_session', title, close: 'Back', submit: 'Start building', metadata: { fixedFocus: focus }, blocks: [section(withEmoji(details.entry)), input({ id: 'goal', label: 'what are you working on today?', hint: 'Your goal and finished build update will be shared in #waypoint.', element: { type: 'plain_text_input', action_id: 'value', multiline: true, initial_value: goal, placeholder: plain(details.placeholder), max_length: 300 } }), context([details.tracking]), actions(links)] });
 }
 
 export function sessionModal({ session, prompt, initial = {}, error = '', lapseTimelapses = undefined }) {
