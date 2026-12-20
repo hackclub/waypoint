@@ -67,6 +67,17 @@ test('dashboard categories open a category-specific goal form without a second s
   assert.equal(JSON.parse(view.private_metadata).fixedFocus, 'pcb');
 });
 
+test('an active modal submits Finish building from its native footer', () => {
+  const modal = waypointDashboard({
+    user: { fields: { Name: 'Alex' } },
+    project: { fields: { 'Project Name': 'Testbot' } },
+    activeSession: { id: 'rec1', permalink: 'https://example.com/thread', fields: { Focus: 'pcb', Goal: 'route the motor driver', 'Slack Channel ID': 'C123', 'Slack Message TS': '1.0' } },
+    stageProgression: { started: { pcb: true }, available: { pcb: true, chassis: true, software: true }, recommended: 'chassis' },
+  });
+  assert.equal(modal.submit.text, 'Finish building');
+  assert.equal(JSON.stringify(modal.blocks).includes('wp_finish_session'), false);
+});
+
 test('hardware flows open Lapse directly at its recording screen', () => {
   const view = categoryStartModal('pcb');
   const recording = view.blocks.flatMap((block) => block.elements || []).find((element) => element.action_id === 'wp_open_lapse');

@@ -660,6 +660,26 @@ async function handleView(body) {
   const state = await getParticipantState(body.user.id);
   const { user } = state;
   if (!user) return;
+  if (callback === 'wp_mission_control') {
+    const session = state.activeSession;
+    if (!session || !activeSessionStatus(session)) return;
+    const channel = field(session, 'Slack Channel ID');
+    const permalink = sessionPermalink(session);
+    if (channel && permalink) {
+      await sendEphemeral(channel, body.user.id, 'Your completion prompt is in your build thread.', [
+        { type: 'actions', elements: [linkAction('Open build thread', 'wp_open_session_thread', permalink, 'primary')] },
+      ]);
+    }
+    try {
+      await beginThreadCompletion(body, session.id);
+    } catch (error) {
+      console.error('Unable to start modal build completion', { sessionId: session.id, error: error.message });
+      if (channel && permalink) await sendEphemeral(channel, body.user.id, 'I could not prepare the finish prompt just now. Open your build thread and try Finish building there.', [
+        { type: 'actions', elements: [linkAction('Open build thread', 'wp_open_session_thread', permalink, 'primary')] },
+      ]).catch(() => undefined);
+    }
+    return;
+  }
   if (callback === 'wp_attach_lapse') {
     const metadata = JSON.parse(body.view.private_metadata || '{}');
     const session = metadata.sessionId ? await store.getSession(metadata.sessionId) : null;
@@ -1016,11 +1036,12 @@ async function handler(request, response) {
           if (Object.keys(errors).length) return json(response, 200, { response_action: 'errors', errors });
           const attachingLapse = body.view?.callback_id === 'wp_attach_lapse';
           const startingSession = body.view?.callback_id === 'wp_start_session';
+          const finishingFromModal = body.view?.callback_id === 'wp_mission_control';
           const processing = ['wp_start_session', 'wp_project_create'].includes(body.view?.callback_id);
           const loading = attachingLapse
             ? loadingModal({ emoji: ':rosie-think:', text: "lemme attach that Lapse recording..." })
             : loadingModal({ emoji: ':waypoint-spin:', text: "saving what you've made..." });
-          json(response, 200, attachingLapse || startingSession ? { response_action: 'clear' } : processing ? { response_action: 'update', view: loading } : {});
+          json(response, 200, attachingLapse || startingSession || finishingFromModal ? { response_action: 'clear' } : processing ? { response_action: 'update', view: loading } : {});
           void handleView(body).catch(async (error) => {
             console.error('Waypoint view submission failed', error);
             if (!body.view?.id) return;

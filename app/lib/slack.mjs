@@ -148,7 +148,7 @@ function legacyWaypointDashboard(state, { guideUrls = {} } = {}) {
     }
   }
   blocks.push(actions([button('My progress', 'wp_status'), button('Settings', 'wp_settings'), overflow('wp_more', [{ text: 'Build guides', value: 'guides' }, { text: 'Ship my robot', value: 'submission' }, { text: 'Feedback', value: 'feedback' }, { text: 'Help', value: 'help' }])]));
-  return modal({ callback_id: 'wp_mission_control', title: 'Your Waypoint', blocks });
+  return modal({ callback_id: 'wp_mission_control', title: 'Your Waypoint', submit: active?.fields?.['Slack Channel ID'] && active?.fields?.['Slack Message TS'] ? 'Finish building' : undefined, blocks });
 }
 
 function redesignedDashboard(state, { guideUrls = {}, npsUrl = '' } = {}) {
@@ -165,7 +165,7 @@ function redesignedDashboard(state, { guideUrls = {}, npsUrl = '' } = {}) {
     const session = active.fields;
     blocks.push(divider(), section(`*Current ${focusTitle(String(session.Focus).toLowerCase())} build*\n${escapeMrkdwn(session.Goal || 'your saved build goal')}`));
     if (session['Slack Channel ID'] && session['Slack Message TS']) {
-      blocks.push(actions([active.permalink && linkButton('Open build thread', 'wp_open_session_thread', active.permalink), button('Finish building', 'wp_finish_session', active.id, 'primary'), button('Cancel build', 'wp_confirm_cancel', active.id, 'danger', cancelBuildConfirm())]));
+      blocks.push(actions([active.permalink && linkButton('Open build thread', 'wp_open_session_thread', active.permalink), button('Cancel build', 'wp_confirm_cancel', active.id, 'danger', cancelBuildConfirm())]));
     } else {
       blocks.push(section(`${emoji.explain} i couldn't find the public build thread, but your work is safe.`), actions([button('Restore build thread', 'wp_recover_session', active.id, 'primary'), button('Cancel build', 'wp_confirm_cancel', active.id, 'danger', cancelBuildConfirm())]));
     }
