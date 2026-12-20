@@ -300,8 +300,8 @@ function legacyProgressModal(state, { refreshed = false, warning = '', recent = 
   if (review) blocks.push(section(escapeMrkdwn(review)));
   if (recent.length) { blocks.push(divider(), header('recent work')); for (const row of recent.slice(0, 3)) { const data = row.fields || {}; blocks.push(section(`*${titleCase(data.Focus)}* · ${data['Finished At'] ? new Date(data['Finished At']).toLocaleDateString() : 'saved'}\n${escapeMrkdwn(data.Progress || data.Goal || 'build update saved')}`, row.permalink ? linkButton('Open thread', 'wp_open_session_thread', row.permalink) : undefined)); } }
   if (warning) blocks.push(section(escapeMrkdwn(warning))); if (refreshed) blocks.push(context(['saved tracking data refreshed']));
-  blocks.push(actions([button('Refresh progress', 'wp_refresh_progress', undefined, 'primary'), button('Past builds', 'wp_work_history'), button('Back to Your Waypoint', 'wp_back_mission')]));
-  return modal({ callback_id: 'wp_progress', title: 'Progress', blocks });
+  blocks.push(actions([button('Refresh progress', 'wp_refresh_progress', undefined, 'primary'), button('Past builds', 'wp_work_history')]));
+  return modal({ callback_id: 'wp_progress', title: 'Progress', close: 'Back', blocks });
 }
 
 export function progressModal(state, { refreshed = false, warning = '', recent = [], review = '' } = {}) {
@@ -324,8 +324,8 @@ export function progressModal(state, { refreshed = false, warning = '', recent =
   if (review) blocks.push(section(`*Review feedback*\n${escapeMrkdwn(review)}`));
   if (warning) blocks.push(section(escapeMrkdwn(warning)));
   if (refreshed) blocks.push(context(['Tracking refreshed.']));
-  blocks.push(actions([button('Refresh hours', 'wp_refresh_progress'), button('Past builds', 'wp_work_history')]), actions([button('Back to Your Waypoint', 'wp_back_mission')]));
-  return modal({ callback_id: 'wp_progress', title: 'My progress', blocks });
+  blocks.push(actions([button('Refresh hours', 'wp_refresh_progress'), button('Past builds', 'wp_work_history')]));
+  return modal({ callback_id: 'wp_progress', title: 'My progress', close: 'Back', blocks });
 }
 
 export function workHistoryModal(rows, page = 0) {
@@ -338,14 +338,14 @@ export function workHistoryModal(rows, page = 0) {
 
 export function settingsModal(state, { connectUrls = {} } = {}) {
   const project = state.project?.fields || {}; const user = state.user?.fields || {}; const rows = [['Hack Club', Boolean(user['Hack Club ID']), 'auth'], ['Hackatime', Boolean(user['Hackatime Token']), 'hackatime'], ['Lapse', Boolean(user['Lapse Token']), 'lapse']];
-  const blocks = [header('settings'), section(`*${escapeMrkdwn(project['Project Name'] || 'Your robot')}*\n${project['Repo URL'] ? 'Repository connected' : 'No GitHub repository yet.'}`, button('Edit robot', 'wp_edit_robot', undefined, 'primary')), divider(), header('connected accounts')];
+  const blocks = [section(`*${escapeMrkdwn(project['Project Name'] || 'Your robot')}*\n${project['Repo URL'] ? 'Repository connected' : 'No GitHub repository yet.'}`, button('Edit robot', 'wp_edit_robot', undefined, 'primary')), divider(), header('connected accounts')];
   for (const [name, connected, key] of rows) {
     const accountOptions = [{ text: connected ? `Reconnect ${name}` : `Connect ${name}`, value: `connect:${key}`, url: connectUrls[key] }];
     if (connected) accountOptions.push({ text: `Disconnect ${name}`, value: `disconnect:${key}` });
     blocks.push(section(`*${name}*\n${connected ? 'Connected' : 'Needs reconnection'}`, overflow('wp_account_menu', accountOptions)));
   }
-  blocks.push(divider(), section('*Your robot*\nRename it or add the repository whenever you have one.', button('Rename robot', 'wp_edit_robot')), section('*Hackatime projects*\nLink detected code projects when you start coding.', button('Link Hackatime projects', 'wp_edit_tracking')), actions([button('Back to Your Waypoint', 'wp_back_mission')]));
-  return modal({ callback_id: 'wp_settings', title: 'Settings', blocks });
+  blocks.push(divider(), section('*Your robot*\nRename it or add the repository whenever you have one.', button('Rename robot', 'wp_edit_robot')), section('*Hackatime projects*\nLink detected code projects when you start coding.', button('Link Hackatime projects', 'wp_edit_tracking')));
+  return modal({ callback_id: 'wp_settings', title: 'Settings', close: 'Back', blocks });
 }
 
 export function accountModal({ provider, connected, connectUrl }) {
@@ -367,15 +367,14 @@ export function trackingModal(project, { empty = false, detected = [] } = {}) {
 
 export function sessionStartedModal({ permalink }) {
   return modal({
-    callback_id: 'wp_started', title: 'Building!',
+    callback_id: 'wp_started', title: 'Building!', close: 'Back',
     blocks: [
       section("your build thread is ready. head over there to share what you're making."),
       actions([permalink && linkButton('Open build thread', 'wp_open_session_thread', permalink, 'primary')]),
-      actions([button('Back to Your Waypoint', 'wp_back_mission')]),
     ],
   });
 }
-export function completionSavedModal({ tracking = 'saved', permalink = '' } = {}) { return modal({ callback_id: 'wp_completion_saved', title: 'Build saved', blocks: [header('nice work!!'), section(`your written update was posted in the build thread. *Tracking:* ${escapeMrkdwn(tracking)}`), actions([permalink && linkButton('My build thread', 'wp_open_session_thread', permalink, 'primary'), button('Back to Your Waypoint', 'wp_back_mission')])] }); }
+export function completionSavedModal({ tracking = 'saved', permalink = '' } = {}) { return modal({ callback_id: 'wp_completion_saved', title: 'Build saved', close: 'Back', blocks: [header('nice work!!'), section(`your written update was posted in the build thread. *Tracking:* ${escapeMrkdwn(tracking)}`), actions([permalink && linkButton('My build thread', 'wp_open_session_thread', permalink, 'primary')])] }); }
 export function submissionModal({ filloutUrl = '', feedback = '', status = '', guideUrls = {} } = {}) {
   const normalized = String(status).toLowerCase();
   const blocks = [];
@@ -384,16 +383,15 @@ export function submissionModal({ filloutUrl = '', feedback = '', status = '', g
   } else if (normalized.includes('review') || normalized.includes('submitted')) {
     blocks.push(section('*Under review*\nThe program team is checking your robot. You can keep refining it while you wait.'));
   } else {
-    blocks.push(section('*Prepare your robot for review*'), section('*01 Control PCB*\n*02 Chassis*\n*03 Starter ROS 2 package*'));
+    blocks.push(section('*Prepare your robot for review*'));
     if (filloutUrl) blocks.push(context(['When you are ready, the official form tells the program team to review your robot.']));
     else blocks.push(context(['Final submissions are not open yet. Keep building and check back here.']));
   }
-  const requirementLinks = [guideUrls.pcb && linkButton('PCB requirements', 'wp_open_pcb_requirements', guideUrls.pcb), guideUrls.chassis && linkButton('Chassis requirements', 'wp_open_chassis_requirements', guideUrls.chassis), guideUrls.software && linkButton('ROS 2 requirements', 'wp_open_firmware_requirements', guideUrls.software)].filter(Boolean);
-  if (requirementLinks.length) blocks.push(actions(requirementLinks));
-  blocks.push(actions([filloutUrl && linkButton('Open submission form', 'wp_open_submit', filloutUrl, 'primary'), button('Back to Your Waypoint', 'wp_back_mission')]));
-  return modal({ callback_id: 'wp_submission', title: 'Submit robot', blocks });
+  if (guideUrls.submission) blocks.push(actions([linkButton('Submission Requirements', 'wp_open_submission_requirements', guideUrls.submission)]));
+  if (filloutUrl) blocks.push(actions([linkButton('Open submission form', 'wp_open_submit', filloutUrl, 'primary')]));
+  return modal({ callback_id: 'wp_submission', title: 'Submit robot', close: 'Back', blocks });
 }
-export function noticeModal({ title, text, buttons = [] }) { return modal({ callback_id: 'wp_notice', title, blocks: [section(text), ...(buttons.length ? [actions(buttons)] : [])] }); }
+export function noticeModal({ title, text, buttons = [], close = 'Close menu' }) { return modal({ callback_id: 'wp_notice', title, close, blocks: [section(text), ...(buttons.length ? [actions(buttons)] : [])] }); }
 export const linkAction = linkButton;
 export const value = (state, block, action = 'value') => state.values?.[block]?.[action]?.value || '';
 export const selected = (state, block, action = 'value') => state.values?.[block]?.[action]?.selected_option?.value || '';
@@ -411,12 +409,12 @@ const exampleState = (overrides = {}) => ({ user: { fields: { Name: 'Alex' } }, 
 const exampleSession = { id: 'recSession', permalink: 'https://slack.com/archives/C1/p1', fields: { Focus: 'pcb', Goal: 'Design the motor controller circuit.', 'Slack Channel ID': 'C1', 'Slack Message TS': '1.0' } };
 const examplePrompt = { label: 'what did you get done? did you run into any problems?', hint: 'tell ROSie what changed.' };
 const stageState = (started = {}, recommended = 'pcb') => ({ started, available: { pcb: true, chassis: Boolean(started.pcb || started.chassis), software: Boolean(started.pcb || started.software) }, recommended });
-const previewGuides = { pcb: 'https://example.com/pcb', chassis: 'https://example.com/chassis', software: 'https://example.com/firmware', all: 'https://example.com/guides' };
+const previewGuides = { pcb: 'https://example.com/pcb', chassis: 'https://example.com/chassis', software: 'https://example.com/firmware', submission: 'https://example.com/submission-requirements', all: 'https://example.com/guides' };
 export const blockKitPreviews = {
   welcome: onboardingModal({ stage: 'NEW' }), onboardingAuth: onboardingModal({ stage: 'NEEDS_AUTH' }, { connectUrls: { auth: 'https://example.com/auth' } }), onboardingHackatime: onboardingModal({ stage: 'NEEDS_HACKATIME' }, { connectUrls: { hackatime: 'https://example.com/hackatime' } }), onboardingLapse: onboardingModal({ stage: 'NEEDS_LAPSE' }, { connectUrls: { lapse: 'https://example.com/lapse' } }), onboardingRobot: onboardingModal({ stage: 'NEEDS_PROJECT' }),
   missionNew: waypointDashboard(exampleState(), { guideUrls: { pcb: 'https://example.com/pcb', chassis: 'https://example.com/chassis', software: 'https://example.com/software' } }), missionReturning: waypointDashboard(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', 'Tracked Seconds': 7200, 'PCB Seconds': 1200 } } }), { guideUrls: { pcb: 'https://example.com/pcb', chassis: 'https://example.com/chassis', software: 'https://example.com/software' } }), missionActive: waypointDashboard(exampleState({ activeSession: exampleSession })), startBuilding: startSessionModal(), startPcb: categoryStartModal('pcb', { guideUrl: 'https://example.com/pcb' }), startChassis: categoryStartModal('chassis', { guideUrl: 'https://example.com/chassis' }), startSoftware: categoryStartModal('software', { guideUrl: 'https://example.com/software' }),
   publicActive: { type: 'home', blocks: publicSessionBlocks({ slackId: 'U123', robotName: 'Little Explorer', focus: 'pcb', goal: 'Design the motor controller circuit.', sessionId: 'recSession', guideUrl: 'https://example.com/guide', lapseUrl: 'https://lapse.hackclub.com' }) }, completionThreadPcb: { type: 'message', blocks: threadCompletionBlocks({ focus: 'pcb', sessionId: 'recSession', question: dialogue.completion[0] }) }, completionThreadFirmware: { type: 'message', blocks: threadCompletionBlocks({ focus: 'software', sessionId: 'recSession', question: dialogue.completion[1] }) }, completionThreadSaving: { type: 'message', blocks: threadLoadingBlocks(dialogue.saving[0]) }, completionThreadSaved: { type: 'message', blocks: threadCompletionSavedBlocks({ focus: 'pcb' }) }, attachLapse: lapseAttachmentModal({ session: exampleSession, lapseTimelapses: [{ id: 'lapse-1', name: 'motor driver', duration: 600, visibility: 'UNLISTED' }] }), completedPublic: { type: 'home', blocks: publicSessionBlocks({ slackId: 'U123', robotName: 'Little Explorer', focus: 'pcb', goal: 'Design the motor controller circuit.', sessionStatus: 'Completed', sessionId: 'recSession' }) },
-  progress: progressModal(exampleState(), { recent: [{ ...exampleSession, fields: { ...exampleSession.fields, Progress: 'Finished the motor controller schematic.', 'Finished At': '2026-01-01T00:00:00Z' } }] }), workHistory: workHistoryModal([{ ...exampleSession, fields: { ...exampleSession.fields, Progress: 'Finished the motor controller schematic.', 'Finished At': '2026-01-01T00:00:00Z' } }]), settings: settingsModal(exampleState({ user: { fields: { 'Hack Club ID': '1', 'Hackatime Token': 'token', 'Lapse Token': 'token' } } })), tracking: trackingModal({ id: 'recProject', fields: { 'Hackatime Projects': '["robot-firmware"]' } }), submission: submissionModal({ filloutUrl: 'https://example.com/submit' }), underReview: missionControlModal(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', Status: 'Under review' } } })), changesRequested: missionControlModal(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', Status: 'Changes requested', 'Reviewer Feedback': 'Please include the ROS 2 package.' } } })),
+  progress: progressModal(exampleState(), { recent: [{ ...exampleSession, fields: { ...exampleSession.fields, Progress: 'Finished the motor controller schematic.', 'Finished At': '2026-01-01T00:00:00Z' } }] }), workHistory: workHistoryModal([{ ...exampleSession, fields: { ...exampleSession.fields, Progress: 'Finished the motor controller schematic.', 'Finished At': '2026-01-01T00:00:00Z' } }]), settings: settingsModal(exampleState({ user: { fields: { 'Hack Club ID': '1', 'Hackatime Token': 'token', 'Lapse Token': 'token' } } })), tracking: trackingModal({ id: 'recProject', fields: { 'Hackatime Projects': '["robot-firmware"]' } }), submission: submissionModal({ filloutUrl: 'https://example.com/submit', guideUrls: previewGuides }), underReview: missionControlModal(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', Status: 'Under review' } } })), changesRequested: missionControlModal(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', Status: 'Changes requested', 'Reviewer Feedback': 'Please include the ROS 2 package.' } } })),
   newlyOnboarded: waypointDashboard(exampleState({ stageProgression: stageState() }), { guideUrls: previewGuides }),
   pcbStarted: waypointDashboard(exampleState({ stageProgression: stageState({ pcb: true }, 'chassis') }), { guideUrls: previewGuides }),
   pcbAndChassisStarted: waypointDashboard(exampleState({ stageProgression: stageState({ pcb: true, chassis: true }, 'software') }), { guideUrls: previewGuides }),

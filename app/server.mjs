@@ -236,7 +236,8 @@ function guideFor(focus) {
 }
 
 function participantGuideUrls() {
-  return { pcb: absolute('/guides/pcb-guide'), chassis: absolute('/guides/chassis-guide'), software: absolute('/guides/ros2-package-guide') };
+  const base = config.guidesUrl.replace(/\/guides\/first-steps\/?$/, '');
+  return { pcb: `${base}/guides/pcb-guide`, chassis: `${base}/guides/chassis-guide`, software: `${base}/guides/ros2-package-guide`, submission: `${base}/guides/submission-requirements/` };
 }
 
 function stageIsAvailable(state, focus) {
@@ -544,7 +545,7 @@ async function handleAction(body) {
       await updateCompletionThread(session, [{ type: 'section', text: { type: 'mrkdwn', text: 'this build was cancelled. your recorded work is still safe.' } }], 'Waypoint build cancelled').catch((error) => console.error('Unable to close completion prompt after cancellation', error));
     }
     await publishHome(body.user.id);
-    return replaceModal(body, noticeModal({ title: 'Session cancelled', text: 'all good; your tracked work and saved robot are still here.', buttons: [button('Back to Your Waypoint', 'wp_back_mission', undefined, 'primary')] }));
+    return replaceModal(body, noticeModal({ title: 'Session cancelled', text: 'all good; your tracked work and saved robot are still here.', close: 'Back' }));
   }
   if (actionId === 'wp_back_mission') return refreshSurface(body.user.id, body.view?.id);
   if (actionId === 'wp_edit_robot') return project ? replaceModal(body, projectModal(project)) : undefined;
