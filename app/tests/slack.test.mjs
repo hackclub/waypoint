@@ -76,6 +76,14 @@ test('hardware flows open Lapse directly at its recording screen', () => {
   assert.equal(JSON.stringify(rootPost).includes('drop them in the thread'), false);
 });
 
+test('public build posts put the robot in the sentence and separate the goal', () => {
+  const blocks = publicSessionBlocks({ slackId: 'U123', robotName: 'Testbot', focus: 'chassis', goal: 'shape the frame around the motor mounts', sessionId: 'rec1' });
+  assert.match(blocks[0].text.text, /Testbot/);
+  assert.equal(blocks[1].type, 'divider');
+  assert.equal(blocks[2].text.text, '_shape the frame around the motor mounts_');
+  assert.equal(blocks[3].type, 'divider');
+});
+
 test('thread completion makes the participant reply primary and keeps Lapse private', () => {
   const blocks = threadCompletionBlocks({ focus: 'pcb', sessionId: 'rec1', question: { emoji: ':rosie-think:', text: 'what did you make?' } });
   assert.match(JSON.stringify(blocks), /Reply to this thread with your next update/);

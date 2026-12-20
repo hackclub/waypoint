@@ -399,8 +399,9 @@ export const value = (state, block, action = 'value') => state.values?.[block]?.
 export const selected = (state, block, action = 'value') => state.values?.[block]?.[action]?.selected_option?.value || '';
 
 export function publicSessionBlocks({ slackId, robotName, focus, goal, sessionStatus = 'Active', guideUrl, lapseUrl, sessionId }) {
-  const completed = sessionStatus === 'Completed'; const cancelled = sessionStatus === 'Cancelled'; const heading = completed ? `<@${slackId}> finished a ${focusTitle(focus)} build!` : cancelled ? `<@${slackId}> cancelled this ${focusTitle(focus)} build.` : `<@${slackId}> is working on their ${focusTitle(focus)}!`;
-  const blocks = [section(`*${heading}*\n*${escapeMrkdwn(robotName)}*\n${escapeMrkdwn(goal)}`)];
+  const completed = sessionStatus === 'Completed'; const cancelled = sessionStatus === 'Cancelled'; const robot = escapeMrkdwn(robotName || 'their robot'); const stage = focusTitle(focus);
+  const heading = completed ? `<@${slackId}> finished *${robot}*'s ${stage} build!` : cancelled ? `<@${slackId}> cancelled *${robot}*'s ${stage} build.` : `<@${slackId}> is working on *${robot}*'s ${stage}!`;
+  const blocks = [section(heading), divider(), section(`_${escapeMrkdwn(goal || 'your saved build goal')}_`), divider()];
   if (!completed && !cancelled) blocks.push(actions([button('Finish building', 'wp_finish_session', sessionId, 'primary'), guideUrl && linkButton('Open relevant guide', 'wp_open_guide', guideUrl), ['pcb', 'chassis'].includes(String(focus).toLowerCase()) && lapseUrl && linkButton('Start recording', 'wp_open_lapse', lapseUrl), button('Cancel build', 'wp_confirm_cancel', sessionId, 'danger', cancelBuildConfirm())]));
   else blocks.push(context([completed ? 'this build update is finished!' : 'the build was cancelled; recorded provider work remains safe.']));
   return blocks;

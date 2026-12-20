@@ -358,6 +358,9 @@ async function completeThreadSession(sessionId) {
     channel: field(finished, 'Slack Channel ID'), ts: field(finished, 'Slack Message TS'), text: 'Waypoint session completed',
     blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(project, 'Project Name'), focus, goal: field(finished, 'Goal'), sessionStatus: 'Completed', sessionId: finished.id }),
   });
+  await slack('reactions.add', {
+    channel: field(finished, 'Slack Channel ID'), timestamp: field(finished, 'Slack Message TS'), name: emoji.completion.slice(1, -1),
+  }).catch((error) => console.warn('Unable to celebrate the completed build post.', { sessionId: finished.id, error: error.message }));
   await updateCompletionThread(finished, threadCompletionSavedBlocks({ focus, trackingError }), 'Waypoint build saved');
   await store.recordEvent({ type: 'session_logged', slackId: field(user, 'Slack ID'), projectId: project.id, metadata: { ...(trackingError && { trackingSyncError: trackingError }) } });
   participantStateCache.delete(field(user, 'Slack ID'));
