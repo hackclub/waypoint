@@ -545,7 +545,7 @@ async function handleAction(body) {
       await updateCompletionThread(session, [{ type: 'section', text: { type: 'mrkdwn', text: 'this build was cancelled. your recorded work is still safe.' } }], 'Waypoint build cancelled').catch((error) => console.error('Unable to close completion prompt after cancellation', error));
     }
     await publishHome(body.user.id);
-    return replaceModal(body, noticeModal({ title: 'Session cancelled', text: 'all good; your tracked work and saved robot are still here.', close: 'Back' }));
+    return replaceModal(body, noticeModal({ title: 'Session cancelled', text: 'all good; your tracked work and saved robot are still here.', close: 'Close menu', submit: 'Back' }));
   }
   if (actionId === 'wp_back_mission') return refreshSurface(body.user.id, body.view?.id);
   if (actionId === 'wp_edit_robot') return project ? replaceModal(body, projectModal(project)) : undefined;
@@ -1033,6 +1033,15 @@ async function handler(request, response) {
           }
         }
         if (body.type === 'view_submission') {
+          if (body.view?.submit?.text === 'Back') {
+            try {
+              const state = await getParticipantState(body.user.id);
+              return json(response, 200, { response_action: 'update', view: viewForState(state, body.user.id) });
+            } catch (error) {
+              console.error('Unable to return to Your Waypoint', error);
+              return json(response, 200, { response_action: 'clear' });
+            }
+          }
           const errors = viewErrors(body);
           if (Object.keys(errors).length) return json(response, 200, { response_action: 'errors', errors });
           const attachingLapse = body.view?.callback_id === 'wp_attach_lapse';

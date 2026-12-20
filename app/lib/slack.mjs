@@ -301,7 +301,7 @@ function legacyProgressModal(state, { refreshed = false, warning = '', recent = 
   if (recent.length) { blocks.push(divider(), header('recent work')); for (const row of recent.slice(0, 3)) { const data = row.fields || {}; blocks.push(section(`*${titleCase(data.Focus)}* · ${data['Finished At'] ? new Date(data['Finished At']).toLocaleDateString() : 'saved'}\n${escapeMrkdwn(data.Progress || data.Goal || 'build update saved')}`, row.permalink ? linkButton('Open thread', 'wp_open_session_thread', row.permalink) : undefined)); } }
   if (warning) blocks.push(section(escapeMrkdwn(warning))); if (refreshed) blocks.push(context(['saved tracking data refreshed']));
   blocks.push(actions([button('Refresh progress', 'wp_refresh_progress', undefined, 'primary'), button('Past builds', 'wp_work_history')]));
-  return modal({ callback_id: 'wp_progress', title: 'Progress', close: 'Back', blocks });
+  return modal({ callback_id: 'wp_progress', title: 'Progress', close: 'Close menu', submit: 'Back', blocks });
 }
 
 export function progressModal(state, { refreshed = false, warning = '', recent = [], review = '' } = {}) {
@@ -325,7 +325,7 @@ export function progressModal(state, { refreshed = false, warning = '', recent =
   if (warning) blocks.push(section(escapeMrkdwn(warning)));
   if (refreshed) blocks.push(context(['Tracking refreshed.']));
   blocks.push(actions([button('Refresh hours', 'wp_refresh_progress'), button('Past builds', 'wp_work_history')]));
-  return modal({ callback_id: 'wp_progress', title: 'My progress', close: 'Back', blocks });
+  return modal({ callback_id: 'wp_progress', title: 'My progress', close: 'Close menu', submit: 'Back', blocks });
 }
 
 export function workHistoryModal(rows, page = 0) {
@@ -345,7 +345,7 @@ export function settingsModal(state, { connectUrls = {} } = {}) {
     blocks.push(section(`*${name}*\n${connected ? 'Connected' : 'Needs reconnection'}`, overflow('wp_account_menu', accountOptions)));
   }
   blocks.push(divider(), section('*Your robot*\nRename it or add the repository whenever you have one.', button('Rename robot', 'wp_edit_robot')), section('*Hackatime projects*\nLink detected code projects when you start coding.', button('Link Hackatime projects', 'wp_edit_tracking')));
-  return modal({ callback_id: 'wp_settings', title: 'Settings', close: 'Back', blocks });
+  return modal({ callback_id: 'wp_settings', title: 'Settings', close: 'Close menu', submit: 'Back', blocks });
 }
 
 export function accountModal({ provider, connected, connectUrl }) {
@@ -367,14 +367,14 @@ export function trackingModal(project, { empty = false, detected = [] } = {}) {
 
 export function sessionStartedModal({ permalink }) {
   return modal({
-    callback_id: 'wp_started', title: 'Building!', close: 'Back',
+    callback_id: 'wp_started', title: 'Building!', close: 'Close menu', submit: 'Back',
     blocks: [
       section("your build thread is ready. head over there to share what you're making."),
       actions([permalink && linkButton('Open build thread', 'wp_open_session_thread', permalink, 'primary')]),
     ],
   });
 }
-export function completionSavedModal({ tracking = 'saved', permalink = '' } = {}) { return modal({ callback_id: 'wp_completion_saved', title: 'Build saved', close: 'Back', blocks: [header('nice work!!'), section(`your written update was posted in the build thread. *Tracking:* ${escapeMrkdwn(tracking)}`), actions([permalink && linkButton('My build thread', 'wp_open_session_thread', permalink, 'primary')])] }); }
+export function completionSavedModal({ tracking = 'saved', permalink = '' } = {}) { return modal({ callback_id: 'wp_completion_saved', title: 'Build saved', close: 'Close menu', submit: 'Back', blocks: [header('nice work!!'), section(`your written update was posted in the build thread. *Tracking:* ${escapeMrkdwn(tracking)}`), actions([permalink && linkButton('My build thread', 'wp_open_session_thread', permalink, 'primary')])] }); }
 export function submissionModal({ filloutUrl = '', feedback = '', status = '', guideUrls = {} } = {}) {
   const normalized = String(status).toLowerCase();
   const blocks = [];
@@ -389,9 +389,9 @@ export function submissionModal({ filloutUrl = '', feedback = '', status = '', g
   }
   if (guideUrls.submission) blocks.push(actions([linkButton('Submission Requirements', 'wp_open_submission_requirements', guideUrls.submission)]));
   if (filloutUrl) blocks.push(actions([linkButton('Open submission form', 'wp_open_submit', filloutUrl, 'primary')]));
-  return modal({ callback_id: 'wp_submission', title: 'Submit robot', close: 'Back', blocks });
+  return modal({ callback_id: 'wp_submission', title: 'Submit robot', close: 'Close menu', submit: 'Back', blocks });
 }
-export function noticeModal({ title, text, buttons = [], close = 'Close menu' }) { return modal({ callback_id: 'wp_notice', title, close, blocks: [section(text), ...(buttons.length ? [actions(buttons)] : [])] }); }
+export function noticeModal({ title, text, buttons = [], close = 'Close menu', submit }) { return modal({ callback_id: 'wp_notice', title, close, submit, blocks: [section(text), ...(buttons.length ? [actions(buttons)] : [])] }); }
 export const linkAction = linkButton;
 export const value = (state, block, action = 'value') => state.values?.[block]?.[action]?.value || '';
 export const selected = (state, block, action = 'value') => state.values?.[block]?.[action]?.selected_option?.value || '';

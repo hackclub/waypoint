@@ -139,11 +139,13 @@ test('build form uses the native footer Back control instead of a body back butt
 
 test('submission and return views use one requirements link and footer Back', () => {
   const submission = submissionModal({ filloutUrl: 'https://example.com/submit', guideUrls: { submission: 'https://example.com/submission-requirements' } });
-  assert.equal(submission.close.text, 'Back');
+  assert.equal(submission.close.text, 'Close menu');
+  assert.equal(submission.submit.text, 'Back');
   assert.match(JSON.stringify(submission.blocks), /Submission Requirements/);
   assert.doesNotMatch(JSON.stringify(submission.blocks), /01 Control PCB|PCB requirements|Chassis requirements|ROS 2 requirements|Back to Your Waypoint/);
   for (const view of [progressModal({ project: { fields: {} } }), settingsModal({ project: { fields: {} }, user: { fields: {} } })]) {
-    assert.equal(view.close.text, 'Back');
+    assert.equal(view.close.text, 'Close menu');
+    assert.equal(view.submit.text, 'Back');
     assert.equal(JSON.stringify(view.blocks).includes('Back to Your Waypoint'), false);
   }
   assert.equal(settingsModal({ project: { fields: {} }, user: { fields: {} } }).blocks.some((block) => block.type === 'header' && block.text.text.toLowerCase() === 'settings'), false);
