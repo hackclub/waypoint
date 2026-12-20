@@ -2,7 +2,7 @@
 
 Create one slash command and one interaction surface:
 
-Event subscriptions must include `app_home_opened`, `message.channels`, and `message.groups` when testing or running builds in private channels. They require `channels:history` and `groups:history` respectively; after adding either, reinstall the Slack app so Slack grants the scope and begins delivery.
+Event subscriptions must include `app_home_opened`, `message.channels`, and `message.groups` when testing or running builds in private channels. They require `channels:history` and `groups:history` respectively; build-completion celebrations require `reactions:write`. After adding a scope or event subscription, reinstall the Slack app so Slack grants the scope and begins delivery.
 
 - `/waypoint` → `https://api.waypoint.hackclub.com/slack/commands`
 - Interactivity & Shortcuts request URL → `https://api.waypoint.hackclub.com/slack/interactions`
