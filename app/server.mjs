@@ -646,7 +646,6 @@ async function handleView(body) {
       invalidateLapsePickerData(user.id);
       await completeThreadSession(current.id);
     });
-    await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'Lapse attached', text: 'Your recording is private for review. Return to the build thread and reply with your next update to finish this build.' }) });
     return;
   }
   if (callback === 'wp_start_session') {
@@ -979,14 +978,24 @@ async function handler(request, response) {
         if (body.type === 'view_submission') {
           const errors = viewErrors(body);
           if (Object.keys(errors).length) return json(response, 200, { response_action: 'errors', errors });
-          const processing = ['wp_start_session', 'wp_attach_lapse', 'wp_project_create'].includes(body.view?.callback_id);
-          const loading = body.view?.callback_id === 'wp_attach_lapse'
+          const attachingLapse = body.view?.callback_id === 'wp_attach_lapse';
+          const processing = ['wp_start_session', 'wp_project_create'].includes(body.view?.callback_id);
+          const loading = attachingLapse
             ? loadingModal({ emoji: ':rosie-think:', text: "lemme attach that Lapse recording..." })
             : loadingModal({ emoji: ':waypoint-spin:', text: "saving what you've made..." });
-          json(response, 200, processing ? { response_action: 'update', view: loading } : {});
+          json(response, 200, attachingLapse ? { response_action: 'clear' } : processing ? { response_action: 'update', view: loading } : {});
           void handleView(body).catch(async (error) => {
             console.error('Waypoint view submission failed', error);
             if (!body.view?.id) return;
+            if (attachingLapse) {
+              const metadata = JSON.parse(body.view.private_metadata || '{}');
+              const session = metadata.sessionId ? await store.getSession(metadata.sessionId).catch(() => null) : null;
+              if (session && activeSessionStatus(session)) {
+                await store.updateCompletion(session.id, { 'Completion Error': error.message }).catch(() => undefined);
+                await renderCompletionWaiting(await store.getSession(session.id), 'I could not attach that Lapse recording just now. Try Attach Lapse again.').catch(console.error);
+              }
+              return;
+            }
             await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'I could not save that just now. Your existing work is safe; try again.' }) }).catch(console.error);
           });
           return;
