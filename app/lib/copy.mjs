@@ -31,7 +31,7 @@ export const dialogue = {
   loadingLapse: [{ emoji: emoji.question, text: "lemme find your Lapse recordings..." }],
   loadingHackatime: [{ emoji: emoji.software, text: "checking how much code you've been writing..." }],
   publishing: [{ emoji: emoji.start, text: 'putting your build up in #waypoint...' }],
-  saving: [{ emoji: emoji.waypoint, text: "saving what you've made..." }],
+  saving: [{ emoji: emoji.waypointSpin, text: "saving what you've made..." }],
   pcb: [{ emoji: emoji.welcome, text: 'ooo, electronics!!' }],
   chassis: [{ emoji: emoji.start, text: 'time to give our robot a body!' }],
   software: [{ emoji: emoji.software, text: "let's teach our robot some tricks!" }],
