@@ -148,7 +148,7 @@ function legacyWaypointDashboard(state, { guideUrls = {} } = {}) {
     }
   }
   blocks.push(actions([button('My progress', 'wp_status'), button('Settings', 'wp_settings'), overflow('wp_more', [{ text: 'Build guides', value: 'guides' }, { text: 'Ship my robot', value: 'submission' }, { text: 'Feedback', value: 'feedback' }, { text: 'Help', value: 'help' }])]));
-  return modal({ callback_id: 'wp_mission_control', title: 'Your Waypoint', submit: active?.fields?.['Slack Channel ID'] && active?.fields?.['Slack Message TS'] ? 'Finish building' : undefined, blocks });
+  return modal({ callback_id: 'wp_mission_control', title: 'Your Waypoint', blocks });
 }
 
 function redesignedDashboard(state, { guideUrls = {}, npsUrl = '' } = {}) {
@@ -182,7 +182,7 @@ function redesignedDashboard(state, { guideUrls = {}, npsUrl = '' } = {}) {
     }
   }
   blocks.push(divider(), actions([button('My progress', 'wp_status'), button('Settings', 'wp_settings')]), actions([guideUrls.all && linkButton('Build guides', 'wp_open_guides', guideUrls.all), button('Submit robot', 'wp_open_submission'), npsUrl && linkButton('Share feedback', 'wp_open_nps', npsUrl)]));
-  return modal({ callback_id: 'wp_mission_control', title: 'Your Waypoint', blocks });
+  return modal({ callback_id: 'wp_mission_control', title: 'Your Waypoint', submit: active?.fields?.['Slack Channel ID'] && active?.fields?.['Slack Message TS'] ? 'Finish building' : undefined, blocks });
 }
 
 // App Home is a compact launch surface, not a copied modal. It deliberately
