@@ -172,7 +172,7 @@ function identity(profile) {
   return { hackClubId: String(profile.sub || profile.id || profile.user_id || ''), email: profile.email || '', name: profile.name || profile.preferred_username || '', eligibility };
 }
 
-function dashboardToken(userId) { return signedToken(config.appSecret, { type: 'admin', userId }, 60 * 60 * 8); }
+function dashboardToken(userId) { return signedToken(config.appSecret, { type: 'admin_session', userId }, 60 * 60 * 8); }
 
 function connectionUrl(kind, slackId) {
   const state = signedToken(config.appSecret, { type: kind, slackId, ...(kind === 'lapse' && { codeVerifier: crypto.randomBytes(32).toString('base64url') }) }, 10 * 60);
@@ -826,7 +826,7 @@ async function publishHome(slackId) {
 
 async function handleAuthCallback(url, response) {
   const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
-  if (!state || !['auth', 'admin'].includes(state.type) || !url.searchParams.get('code')) return send(response, 400, 'This sign-in link is invalid or expired. Return to Slack and try again.');
+  if (!state || !['auth', 'admin_login'].includes(state.type) || !url.searchParams.get('code')) return send(response, 400, 'This sign-in link is invalid or expired. Return to Slack and try again.');
   let token;
   try {
     token = await oauthToken('Hack Club Auth', config.auth.tokenUrl, { grant_type: 'authorization_code', code: url.searchParams.get('code'), redirect_uri: absolute('/auth/callback'), client_id: config.auth.clientId, client_secret: config.auth.clientSecret });
@@ -903,10 +903,15 @@ async function handleLapseCallback(url, response) {
 
 function adminUser(request) {
   const session = readSignedToken(config.appSecret, cookie(request, 'waypoint_admin'));
-  return session?.type === 'admin' ? session : null;
+  return session?.type === 'admin_session' && session.userId ? session : null;
 }
 
 function adminCsrf(userId) { return signedToken(config.appSecret, { type: 'csrf', userId }, 60 * 30); }
+
+function validAdminCsrf(admin, token) {
+  const csrf = readSignedToken(config.appSecret, token);
+  return Boolean(admin?.userId) && csrf?.type === 'csrf' && csrf.userId === admin.userId;
+}
 
 async function serveStatic(request, response, pathname) {
   const decoded = decodeURIComponent(pathname);
@@ -925,7 +930,7 @@ async function handler(request, response) {
     if (request.method === 'GET' && url.pathname === '/healthz') return json(response, 200, { ok: true, integrations: integrationStatus(), storage: store.isConfigured() ? 'airtable' : 'unconfigured' });
     if (request.method === 'GET' && url.pathname === '/auth/login') {
       if (!integrationStatus().auth || !config.appSecret) return send(response, 503, 'Hack Club Auth is not configured.');
-      return send(response, 302, '', { Location: authUrl(signedToken(config.appSecret, { type: 'admin', returnTo: '/admin' }, 600)) });
+      return send(response, 302, '', { Location: authUrl(signedToken(config.appSecret, { type: 'admin_login', returnTo: '/admin' }, 600)) });
     }
     if (request.method === 'GET' && url.pathname === '/join') {
       return send(response, 302, '', { Location: config.auth.joinUrl });
@@ -963,8 +968,7 @@ async function handler(request, response) {
     if (request.method === 'POST' && /^\/admin\/projects\/[^/]+\/review$/.test(url.pathname)) {
       const admin = adminUser(request);
       const body = form(await rawBody(request));
-      const csrf = readSignedToken(config.appSecret, body.csrf);
-      if (!admin || !csrf || csrf.type !== 'csrf' || csrf.userId !== admin.userId) return send(response, 403, 'Forbidden');
+      if (!validAdminCsrf(admin, body.csrf)) return send(response, 403, 'Forbidden');
       const projectId = decodeURIComponent(url.pathname.split('/')[3]);
       await store.reviewProject(projectId, { approvedSeconds: Number(body.approvedHours) * 3600, feedback: body.feedback, status: body.status, reviewerJustification: body.justification });
       if (body.status === 'Approved') await store.ensureFulfillment(projectId);
@@ -974,15 +978,14 @@ async function handler(request, response) {
     if (request.method === 'POST' && /^\/admin\/fulfillments\/[^/]+$/.test(url.pathname)) {
       const admin = adminUser(request);
       const body = form(await rawBody(request));
-      const csrf = readSignedToken(config.appSecret, body.csrf);
-      if (!admin || !csrf || csrf.type !== 'csrf' || csrf.userId !== admin.userId) return send(response, 403, 'Forbidden');
+      if (!validAdminCsrf(admin, body.csrf)) return send(response, 403, 'Forbidden');
       await store.updateFulfillment(decodeURIComponent(url.pathname.split('/')[3]), body);
       await store.recordEvent({ type: 'admin_fulfillment_updated', slackId: `admin:${admin.userId}`, metadata: { fulfillmentId: decodeURIComponent(url.pathname.split('/')[3]) } });
       return send(response, 302, '', { Location: '/admin?tab=fulfillment' });
     }
     if (request.method === 'POST' && /^\/admin\/participants\/[^/]+\/action$/.test(url.pathname)) {
-      const admin = adminUser(request); const body = form(await rawBody(request)); const csrf = readSignedToken(config.appSecret, body.csrf);
-      if (!admin || !csrf || csrf.type !== 'csrf' || csrf.userId !== admin.userId) return send(response, 403, 'Forbidden');
+      const admin = adminUser(request); const body = form(await rawBody(request));
+      if (!validAdminCsrf(admin, body.csrf)) return send(response, 403, 'Forbidden');
       const userId = decodeURIComponent(url.pathname.split('/')[3]);
       if (body.action === 'pause') await store.adminUpdateParticipant(userId, { programStatus: 'Paused by administrator' });
       else if (body.action === 'restore') await store.adminUpdateParticipant(userId, { programStatus: '' });
@@ -995,16 +998,16 @@ async function handler(request, response) {
       return send(response, 302, '', { Location: `/admin?tab=participants&participant=${encodeURIComponent(userId)}` });
     }
     if (request.method === 'POST' && /^\/admin\/projects\/[^/]+\/edit$/.test(url.pathname)) {
-      const admin = adminUser(request); const body = form(await rawBody(request)); const csrf = readSignedToken(config.appSecret, body.csrf);
-      if (!admin || !csrf || csrf.type !== 'csrf' || csrf.userId !== admin.userId) return send(response, 403, 'Forbidden');
+      const admin = adminUser(request); const body = form(await rawBody(request));
+      if (!validAdminCsrf(admin, body.csrf)) return send(response, 403, 'Forbidden');
       const projectId = decodeURIComponent(url.pathname.split('/')[3]);
       await store.adminUpdateProject(projectId, body);
       await store.recordEvent({ type: 'admin_project_updated', slackId: `admin:${admin.userId}`, projectId, metadata: { fields: ['name', 'repoUrl', 'status', 'pcbStatus', 'chassisStatus', 'softwareStatus'] } });
       return send(response, 302, '', { Location: `/admin?tab=projects&project=${encodeURIComponent(projectId)}` });
     }
     if (request.method === 'POST' && /^\/admin\/projects\/[^/]+\/(archive|refresh)$/.test(url.pathname)) {
-      const admin = adminUser(request); const body = form(await rawBody(request)); const csrf = readSignedToken(config.appSecret, body.csrf);
-      if (!admin || !csrf || csrf.type !== 'csrf' || csrf.userId !== admin.userId) return send(response, 403, 'Forbidden');
+      const admin = adminUser(request); const body = form(await rawBody(request));
+      if (!validAdminCsrf(admin, body.csrf)) return send(response, 403, 'Forbidden');
       const [, projectId, action] = url.pathname.match(/^\/admin\/projects\/([^/]+)\/(archive|refresh)$/) || [];
       const decoded = decodeURIComponent(projectId);
       const result = action === 'archive' ? await store.adminUpdateProject(decoded, { archive: true }) : await store.adminRefreshProject(decoded);
@@ -1012,8 +1015,8 @@ async function handler(request, response) {
       return send(response, 302, '', { Location: `/admin?tab=projects&project=${encodeURIComponent(decoded)}` });
     }
     if (request.method === 'POST' && /^\/admin\/sessions\/[^/]+\/(edit|cancel|recover)$/.test(url.pathname)) {
-      const admin = adminUser(request); const body = form(await rawBody(request)); const csrf = readSignedToken(config.appSecret, body.csrf);
-      if (!admin || !csrf || csrf.type !== 'csrf' || csrf.userId !== admin.userId) return send(response, 403, 'Forbidden');
+      const admin = adminUser(request); const body = form(await rawBody(request));
+      if (!validAdminCsrf(admin, body.csrf)) return send(response, 403, 'Forbidden');
       const [, sessionId, action] = url.pathname.match(/^\/admin\/sessions\/([^/]+)\/(edit|cancel|recover)$/) || [];
       const decoded = decodeURIComponent(sessionId);
       if (action === 'edit') {
