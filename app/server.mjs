@@ -139,9 +139,31 @@ function hackatimeUrl(state) {
   return url.toString();
 }
 
-async function oauthToken(url, params) {
-  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params) });
-  if (!response.ok) throw new Error(`OAuth token exchange failed (${response.status})`);
+function oauthFailureDetail(payload) {
+  try {
+    const parsed = JSON.parse(payload);
+    return [parsed.error, parsed.error_description, parsed.message]
+      .filter((value) => typeof value === 'string' && value.length)
+      .join(': ')
+      .replace(/[\r\n\t]/g, ' ')
+      .slice(0, 240);
+  } catch {
+    return '';
+  }
+}
+
+async function oauthToken(provider, url, params) {
+  if (!url) throw new Error(`${provider} OAuth token endpoint is not configured.`);
+  let response;
+  try {
+    response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params) });
+  } catch (error) {
+    throw new Error(`${provider} OAuth token request failed: ${error.message}`);
+  }
+  if (!response.ok) {
+    const detail = oauthFailureDetail(await response.text());
+    throw new Error(`${provider} OAuth token exchange failed (${response.status})${detail ? `: ${detail}` : ''}`);
+  }
   return response.json();
 }
 
@@ -155,6 +177,25 @@ function dashboardToken(userId) { return signedToken(config.appSecret, { type: '
 function connectionUrl(kind, slackId) {
   const state = signedToken(config.appSecret, { type: kind, slackId, ...(kind === 'lapse' && { codeVerifier: crypto.randomBytes(32).toString('base64url') }) }, 10 * 60);
   return kind === 'auth' ? authUrl(state) : kind === 'hackatime' ? hackatimeUrl(state) : absolute(`/lapse/connect?state=${encodeURIComponent(state)}`);
+}
+
+async function sendWaypointWelcome(event) {
+  // Slack may redeliver events. Filter before looking up a member, then lock
+  // per participant so the durable marker handles delivery retries/restarts.
+  if (!store.isConfigured() || !config.slack.communityChannelId || event?.channel !== config.slack.communityChannelId || !event.user) return;
+  const member = await slackGet('users.info', { user: event.user });
+  const person = member.user;
+  if (!person || person.deleted || person.is_bot || person.is_app_user) return;
+  await store.withParticipantLock(event.user, async () => {
+    const user = await store.ensureOnboardingUser({ slackId: event.user, name: person.real_name || person.profile?.real_name || person.name || '' });
+    if (field(user, 'Waypoint Welcome Sent At')) return;
+    const opened = await slack('conversations.open', { users: event.user });
+    const entry = pickDialogue(dialogue.channelWelcome);
+    const message = entry.text.replaceAll('<#CHANNEL>', `<#${config.slack.communityChannelId}>`);
+    await slack('chat.postMessage', { channel: opened.channel.id, text: `${entry.emoji} ${message.replace(/<[^>]+>/g, '')}`, blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `${entry.emoji} ${message}` } }] });
+    await store.markWaypointWelcomeSent(user.id);
+    await store.recordEvent({ type: 'waypoint_channel_welcome_sent', slackId: event.user });
+  });
 }
 
 function viewForState(state, slackId) {
@@ -238,6 +279,18 @@ function guideFor(focus) {
 function participantGuideUrls() {
   const base = config.guidesUrl.replace(/\/guides\/first-steps\/?$/, '');
   return { pcb: `${base}/guides/pcb-guide`, chassis: `${base}/guides/chassis-guide`, software: `${base}/guides/ros2-package-guide`, submission: `${base}/guides/submission-requirements/` };
+}
+
+function participantSubmissionModal(project, user, slackId) {
+  const verified = field(user, 'Eligibility') === 'Eligible';
+  return submissionModal({
+    filloutUrl: config.filloutUrl,
+    feedback: field(project, 'Reviewer Feedback'),
+    status: field(project, 'Status'),
+    guideUrls: participantGuideUrls(),
+    verified,
+    verificationUrl: !verified && config.appSecret ? connectionUrl('auth', slackId) : '',
+  });
 }
 
 function stageIsAvailable(state, focus) {
@@ -580,7 +633,7 @@ async function handleAction(body) {
     return replaceModal(body, progressModal(latest, { refreshed: !time.error && !hardware.error, warning, recent: await workHistory(latest.project), review: field(latest.project, 'Reviewer Feedback') || '' }));
   }
   if (actionId === 'wp_status') return replaceModal(body, progressModal(participantState, { recent: await workHistory(project), review: field(project, 'Reviewer Feedback') || '' }));
-  if (actionId === 'wp_open_submission') return replaceModal(body, submissionModal({ filloutUrl: config.filloutUrl, feedback: field(project, 'Reviewer Feedback'), status: field(project, 'Status'), guideUrls: participantGuideUrls() }));
+  if (actionId === 'wp_open_submission') return replaceModal(body, participantSubmissionModal(project, user, body.user.id));
   if (actionId === 'wp_account_menu') {
     const [operation, provider] = String(actionValue || '').split(':');
     if (!['auth', 'hackatime', 'lapse'].includes(provider)) return;
@@ -597,7 +650,7 @@ async function handleAction(body) {
   }
   if (actionId === 'wp_more') {
     if (actionValue === 'guides') return config.guidesUrl ? showNotice(body, { title: 'Build guides', text: 'The Waypoint guides have the current build requirements.', buttons: [linkAction('Open build guides', 'wp_open_guides', config.guidesUrl)] }) : undefined;
-    if (actionValue === 'submission') return replaceModal(body, submissionModal({ filloutUrl: config.filloutUrl, feedback: field(project, 'Reviewer Feedback'), status: field(project, 'Status'), guideUrls: participantGuideUrls() }));
+    if (actionValue === 'submission') return replaceModal(body, participantSubmissionModal(project, user, body.user.id));
     if (actionValue === 'feedback') return config.npsUrl ? showNotice(body, { title: 'Feedback', text: 'Thanks for helping make Waypoint better.', buttons: [linkAction('Open feedback survey', 'wp_open_nps', config.npsUrl)] }) : showNotice(body, { title: 'Feedback', text: 'Ask a program team member for feedback or share it in the Waypoint channel.' });
     if (actionValue === 'help') return showNotice(body, { title: 'Need a hand?', text: 'Drop your question in your build thread or the Waypoint channel. Robots can be stubborn sometimes.' });
   }
@@ -613,7 +666,7 @@ async function handleAction(body) {
     case 'wp_connect_hackatime': return openConnectLink(body, 'hackatime');
     case 'wp_connect_lapse': return openConnectLink(body, 'lapse');
     case 'wp_create_project':
-      if (participantState.stage !== 'NEEDS_PROJECT') return showNotice(body, { title: 'Finish setup first', text: 'connect Hack Club, Hackatime, and Lapse before creating your robot.' });
+      if (participantState.stage !== 'NEEDS_PROJECT') return showNotice(body, { title: 'Finish setup first', text: 'connect Hack Club, Hackatime, and Lapse before naming your robot.' });
       return replaceModal(body, projectModal());
     case 'wp_start': {
       if (!user || projects.length === 0) return showNotice(body, { title: 'Create your project', text: 'Create your robot project first so this session has somewhere to go.' });
@@ -646,6 +699,7 @@ async function handleAction(body) {
     }
     case 'wp_submit':
       await store.recordEvent({ type: 'submission_started', slackId: body.user.id });
+      if (field(user, 'Eligibility') !== 'Eligible') return showNotice(body, { title: 'Verify before submitting', text: 'You can keep building now. Verify your Hack Club account before sending your robot for review.', buttons: [linkAction('Verify Hack Club account', 'wp_verify_submission', connectionUrl('auth', body.user.id), 'primary')] });
       if (!config.filloutUrl) return showNotice(body, { title: 'Submission coming soon', text: 'The official Fillout submission form has not been configured yet. Your project and logs are still saved.' });
       return showNotice(body, { title: 'Submit your robot', text: 'Your final submission is collected in Fillout so it enters the official YSWS review workflow.', buttons: [linkAction('Open official submission form', 'wp_open_submit', config.filloutUrl)] });
     case 'wp_nps':
@@ -728,7 +782,7 @@ async function handleView(body) {
     });
   }
   if (callback === 'wp_project_create') {
-    if (state.stage !== 'NEEDS_PROJECT') throw new Error('Finish the required account connections before creating a robot.');
+    if (state.stage !== 'NEEDS_PROJECT') throw new Error('Finish the required account connections before naming your robot.');
     const project = await store.createProject({ user, name: value(body.view.state, 'name', 'value') });
     await store.updateOnboarding(user.id, 'COMPLETE', { 'Onboarding Completed At': new Date().toISOString() });
     await store.recordEvent({ type: 'project_created', slackId: body.user.id, projectId: project.id });
@@ -773,13 +827,19 @@ async function publishHome(slackId) {
 async function handleAuthCallback(url, response) {
   const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
   if (!state || !['auth', 'admin'].includes(state.type) || !url.searchParams.get('code')) return send(response, 400, 'This sign-in link is invalid or expired. Return to Slack and try again.');
-  const token = await oauthToken(config.auth.tokenUrl, { grant_type: 'authorization_code', code: url.searchParams.get('code'), redirect_uri: absolute('/auth/callback'), client_id: config.auth.clientId, client_secret: config.auth.clientSecret });
+  let token;
+  try {
+    token = await oauthToken('Hack Club Auth', config.auth.tokenUrl, { grant_type: 'authorization_code', code: url.searchParams.get('code'), redirect_uri: absolute('/auth/callback'), client_id: config.auth.clientId, client_secret: config.auth.clientSecret });
+  } catch (error) {
+    console.error('Hack Club Auth callback token exchange failed', { reason: error.message });
+    return send(response, 502, connectedPage('Hack Club Auth could not connect just now. Return to Slack and try connecting it again.'));
+  }
   const profileResponse = await fetch(config.auth.userInfoUrl, { headers: { Authorization: `Bearer ${token.access_token}` } });
   if (!profileResponse.ok) throw new Error(`Hack Club Auth userinfo failed (${profileResponse.status})`);
   const profile = identity(await profileResponse.json());
   if (state.type === 'auth') {
     const user = await store.upsertUserFromSlack({ slackId: state.slackId, ...profile });
-    await store.updateOnboarding(user.id, profile.eligibility === 'Eligible' ? 'NEEDS_HACKATIME' : 'ELIGIBILITY_PENDING');
+    await store.updateOnboarding(user.id, 'NEEDS_HACKATIME');
     await store.recordEvent({ type: 'hack_club_auth_connected', slackId: state.slackId });
     await publishHome(state.slackId).catch((error) => console.error('Unable to refresh Slack home after Hack Club Auth', error));
     await refreshSurface(state.slackId).catch((error) => console.error('Unable to refresh open Waypoint view after Hack Club Auth', error));
@@ -793,7 +853,7 @@ async function handleAuthCallback(url, response) {
 async function handleHackatimeCallback(url, response) {
   const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
   if (!state || state.type !== 'hackatime' || !url.searchParams.get('code')) return send(response, 400, 'This Hackatime connection link is invalid or expired.');
-  const token = await oauthToken('https://hackatime.hackclub.com/oauth/token', { grant_type: 'authorization_code', code: url.searchParams.get('code'), redirect_uri: absolute('/hackatime/callback'), client_id: config.hackatime.clientId, client_secret: config.hackatime.clientSecret });
+  const token = await oauthToken('Hackatime', 'https://hackatime.hackclub.com/oauth/token', { grant_type: 'authorization_code', code: url.searchParams.get('code'), redirect_uri: absolute('/hackatime/callback'), client_id: config.hackatime.clientId, client_secret: config.hackatime.clientSecret });
   const user = await store.getUserBySlack(state.slackId);
   if (!user) return send(response, 400, 'Connect Hack Club Auth from Slack before connecting Hackatime.');
   const updated = await store.upsertUserFromSlack({ slackId: state.slackId, hackatimeToken: token.access_token });
@@ -823,7 +883,7 @@ async function handleLapseConnect(url, response) {
 async function handleLapseCallback(url, response) {
   const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
   if (!state || state.type !== 'lapse' || !state.codeVerifier || !url.searchParams.get('code')) return send(response, 400, 'Lapse authorization was not completed.');
-  const token = await oauthToken(`${config.lapse.apiUrl}/auth/token`, {
+  const token = await oauthToken('Lapse', `${config.lapse.apiUrl}/auth/token`, {
     grant_type: 'authorization_code',
     code: url.searchParams.get('code'),
     redirect_uri: absolute('/lapse/callback'),
@@ -834,7 +894,7 @@ async function handleLapseCallback(url, response) {
   const user = await store.getUserBySlack(state.slackId);
   if (!user) return send(response, 400, 'Connect Hack Club Auth from Slack before connecting Lapse.');
   const updated = await store.upsertUserFromSlack({ slackId: state.slackId, lapseToken: token.access_token });
-  await store.updateOnboarding(updated.id, 'NEEDS_PROJECT');
+  await store.updateOnboarding(updated.id, (await store.projectsForUser(updated.id)).length ? 'COMPLETE' : 'NEEDS_PROJECT');
   await store.recordEvent({ type: 'lapse_connected', slackId: state.slackId });
   await publishHome(state.slackId).catch((error) => console.error('Unable to refresh Slack home after Lapse', error));
   await refreshSurface(state.slackId).catch((error) => console.error('Unable to refresh open Waypoint view after Lapse', error));
@@ -866,6 +926,9 @@ async function handler(request, response) {
     if (request.method === 'GET' && url.pathname === '/auth/login') {
       if (!integrationStatus().auth || !config.appSecret) return send(response, 503, 'Hack Club Auth is not configured.');
       return send(response, 302, '', { Location: authUrl(signedToken(config.appSecret, { type: 'admin', returnTo: '/admin' }, 600)) });
+    }
+    if (request.method === 'GET' && url.pathname === '/join') {
+      return send(response, 302, '', { Location: config.auth.joinUrl });
     }
     // Await route handlers so their failures stay inside this try/catch. Returning
     // their promise directly lets a rejected callback escape Node's HTTP handler
@@ -1081,6 +1144,7 @@ async function handler(request, response) {
       json(response, 200, {});
       if (body.event?.type === 'app_home_opened') void publishHome(body.event.user).catch(console.error);
       if (body.event?.type === 'message' && ['channel', 'group'].includes(body.event?.channel_type)) void handleThreadMessage(body.event).catch((error) => console.error('Waypoint completion thread message failed', error));
+      if (body.event?.type === 'member_joined_channel') void sendWaypointWelcome(body.event).catch((error) => console.error('Waypoint channel welcome failed', { slackId: body.event?.user, error: error.message }));
       return;
     }
     if (request.method === 'POST' && url.pathname === '/webhooks/fillout') {

@@ -63,15 +63,13 @@ export function onboardingModal(state, { connectUrls = {}, guidesUrl = '' } = {}
   }
   const screens = {
     NEEDS_AUTH: ['1 of 4', "first, let's meet!", emoji.rosie + " connect your Hack Club account so i know who i'm building with.", 'Connect Hack Club', connectUrls.auth],
-    ELIGIBILITY_PENDING: ['1 of 4', "we're checking your access", emoji.explain + ' your Hack Club account is connected. the program team needs to finish this check before you can build.', 'Reconnect Hack Club', connectUrls.auth],
     NEEDS_HACKATIME: ['2 of 4', "let's get your code tracked!", emoji.software + " you don't need to have written any code yet. we'll link your projects later.", 'Connect Hackatime', connectUrls.hackatime],
     NEEDS_LAPSE: ['3 of 4', 'robots need more than code!', emoji.explain + " we'll use Lapse to record your PCB and chassis work.", 'Connect Lapse', connectUrls.lapse],
     NEEDS_PROJECT: ['4 of 4', 'every robot needs a name!', emoji.question + ' what should we call yours?', 'Name my robot', ''],
   };
   const [step, title, body, label, url] = screens[state.stage] || screens.NEEDS_AUTH;
   const action = url ? linkButton(label, `wp_open_${state.stage.toLowerCase()}`, url, 'primary') : button(label, 'wp_create_project', undefined, 'primary');
-  const extras = state.stage === 'ELIGIBILITY_PENDING' ? [button('Refresh connection', 'wp_refresh_state')] : [];
-  return modal({ callback_id: 'wp_onboarding', title: 'Waypoint setup', blocks: [context([step]), header(title), section(body), actions([action, ...extras])] });
+  return modal({ callback_id: 'wp_onboarding', title: 'Waypoint setup', blocks: [context([step]), header(title), section(body), actions([action])] });
 }
 
 export function onboardingBlocks({ authConnected, hackatimeConnected, lapseConnected, hasProject }) {
@@ -252,12 +250,12 @@ export function threadCompletionBlocks({ focus, question, sessionId = '', hasUpd
     const next = hasUpdate && !hasLapse
       ? 'Your update is saved. Attach your private Lapse recording to finish this build.'
       : hasLapse && !hasUpdate
-        ? 'Your Lapse recording is attached privately. Reply to this thread with your next update to finish this build.'
-        : 'Reply to this thread with your next update to finish this build. Attach your Lapse recording privately too; either can come first.';
+        ? 'Your Lapse recording is attached privately. Reply to this thread with your update to finish this build.'
+        : 'Reply to this thread with your update to finish this build. Attach your Lapse recording privately too; either can come first.';
     blocks.push(context([next]));
     if (!hasLapse) blocks.push(actions([button('Attach Lapse', 'wp_attach_lapse', sessionId, 'primary')]));
   } else {
-    blocks.push(context(['Reply to this thread with your next update to finish this build. Your full linked Hackatime total will refresh after you reply.']));
+    blocks.push(context(['Reply to this thread with your update to finish this build. Your full linked Hackatime total will refresh after you reply.']));
   }
   return blocks;
 }
@@ -291,7 +289,7 @@ export function lapseAttachmentModal({ session, lapseTimelapses = [] }) {
 
 export function projectModal(project) {
   const fields = project?.fields || {}; const blocks = [input({ id: 'name', label: 'robot name', element: { type: 'plain_text_input', action_id: 'value', initial_value: fields['Project Name'] || '' } })];
-  if (project) blocks.push(input({ id: 'repo', label: 'GitHub repository', hint: 'Optional. Add it whenever you have one.', optional: true, element: { type: 'url_text_input', action_id: 'value', placeholder: plain('https://github.com/you/your-robot'), ...(fields['Repo URL'] && { initial_value: fields['Repo URL'] }) } }));
+  if (project) blocks.push(input({ id: 'repo', label: 'GitHub repository', hint: 'Add it when you create one.', optional: true, element: { type: 'url_text_input', action_id: 'value', placeholder: plain('https://github.com/you/your-robot'), ...(fields['Repo URL'] && { initial_value: fields['Repo URL'] }) } }));
   return modal({ callback_id: project ? 'wp_project_edit' : 'wp_project_create', title: project ? 'Your robot' : 'Name your robot', submit: project ? 'Save changes' : 'Meet my robot', metadata: project ? { projectId: project.id } : {}, blocks });
 }
 
@@ -375,7 +373,7 @@ export function sessionStartedModal({ permalink }) {
   });
 }
 export function completionSavedModal({ tracking = 'saved', permalink = '' } = {}) { return modal({ callback_id: 'wp_completion_saved', title: 'Build saved', close: 'Close menu', submit: 'Back', blocks: [header('nice work!!'), section(`your written update was posted in the build thread. *Tracking:* ${escapeMrkdwn(tracking)}`), actions([permalink && linkButton('My build thread', 'wp_open_session_thread', permalink, 'primary')])] }); }
-export function submissionModal({ filloutUrl = '', feedback = '', status = '', guideUrls = {} } = {}) {
+export function submissionModal({ filloutUrl = '', feedback = '', status = '', guideUrls = {}, verified = true, verificationUrl = '' } = {}) {
   const normalized = String(status).toLowerCase();
   const blocks = [];
   if (feedback || normalized.includes('changes')) {
@@ -384,11 +382,13 @@ export function submissionModal({ filloutUrl = '', feedback = '', status = '', g
     blocks.push(section('*Under review*\nThe program team is checking your robot. You can keep refining it while you wait.'));
   } else {
     blocks.push(section('*Prepare your robot for review*'));
-    if (filloutUrl) blocks.push(context(['When you are ready, the official form tells the program team to review your robot.']));
-    else blocks.push(context(['Final submissions are not open yet. Keep building and check back here.']));
+    if (!verified) blocks.push(context(['Verify your Hack Club account before sending your robot for review. You can keep building in the meantime.']));
+    else if (filloutUrl) blocks.push(context(['When you are ready, the official form tells the program team to review your robot.']));
+    else blocks.push(context(['Final submissions are not open yet. I\'ll make an announcement when they are ready!']));
   }
   if (guideUrls.submission) blocks.push(actions([linkButton('Submission Requirements', 'wp_open_submission_requirements', guideUrls.submission)]));
-  if (filloutUrl) blocks.push(actions([linkButton('Open submission form', 'wp_open_submit', filloutUrl, 'primary')]));
+  if (!verified && verificationUrl) blocks.push(actions([linkButton('Verify Hack Club account', 'wp_verify_submission', verificationUrl, 'primary')]));
+  else if (filloutUrl) blocks.push(actions([linkButton('Open submission form', 'wp_open_submit', filloutUrl, 'primary')]));
   return modal({ callback_id: 'wp_submission', title: 'Submit robot', close: 'Close menu', submit: 'Back', blocks });
 }
 export function noticeModal({ title, text, buttons = [], close = 'Close menu', submit }) { return modal({ callback_id: 'wp_notice', title, close, submit, blocks: [section(text), ...(buttons.length ? [actions(buttons)] : [])] }); }
@@ -401,7 +401,7 @@ export function publicSessionBlocks({ slackId, robotName, focus, goal, sessionSt
   const heading = completed ? `<@${slackId}> finished *${robot}*'s ${stage} build!` : cancelled ? `<@${slackId}> cancelled *${robot}*'s ${stage} build.` : `<@${slackId}> is working on *${robot}*'s ${stage}!`;
   const blocks = [section(heading), divider(), section(`_${escapeMrkdwn(goal || 'your saved build goal')}_`), divider()];
   if (!completed && !cancelled) blocks.push(actions([button('Finish building', 'wp_finish_session', sessionId, 'primary'), guideUrl && linkButton('Open relevant guide', 'wp_open_guide', guideUrl), ['pcb', 'chassis'].includes(String(focus).toLowerCase()) && lapseUrl && linkButton('Start recording', 'wp_open_lapse', lapseUrl), button('Cancel build', 'wp_confirm_cancel', sessionId, 'danger', cancelBuildConfirm())]));
-  else blocks.push(context([completed ? 'this build update is finished!' : 'the build was cancelled; recorded provider work remains safe.']));
+  else blocks.push(context([completed ? 'this build update is finished!' : 'the build was cancelled; you\'r time is still safe.']));
   return blocks;
 }
 

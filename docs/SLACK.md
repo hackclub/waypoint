@@ -1,8 +1,22 @@
-# Slack app configuration
+# Slack configuration
+
+## Website joining
+
+The landing page's **Join #waypoint** link goes to `https://api.waypoint.hackclub.com/join`, which redirects to the dedicated [Hack Club Auth](https://auth.hackclub.com/join/waypoint) Waypoint scenario. It never creates an Airtable participant, robot, or completed onboarding record from this browser flow.
+
+Set `SLACK_COMMUNITY_CHANNEL_ID` to `#waypoint`'s ID and `SLACK_ANNOUNCEMENTS_CHANNEL_ID` to `#waypoint-announcements`' ID. The corresponding Auth scenario must use those same IDs. Set `HACK_CLUB_AUTH_JOIN_URL=https://auth.hackclub.com/join/waypoint` unless Auth is self-hosted.
+
+The Auth scenario is the supported program-specific entry point. It creates multi-channel guests and assigns only `#waypoint` and `#waypoint-announcements`.
+
+Do not add `#slack-welcome-start` or general workspace channels: general Slack onboarding is not a Waypoint prerequisite. After an HQ maintainer merges the Auth PR, they must deploy it and configure the Waypoint Auth application to use the `waypoint` onboarding scenario. The existing Waypoint Auth client retains `https://api.waypoint.hackclub.com/auth/callback` and `openid profile email` for its in-Slack account connection.
+
+## ROSie app
+
+Import the complete [Slack manifest](./SLACK_MANIFEST.yml), then reinstall ROSie. `member_joined_channel` delivers a single private welcome only for human members of the configured `#waypoint`. The durable Airtable `Waypoint Welcome Sent At` marker suppresses duplicate deliveries across retries and restarts.
 
 Create one slash command and one interaction surface:
 
-Event subscriptions must include `app_home_opened`, `message.channels`, and `message.groups` when testing or running builds in private channels. They require `channels:history` and `groups:history` respectively; build-completion celebrations require `reactions:write`. After adding a scope or event subscription, reinstall the Slack app so Slack grants the scope and begins delivery.
+Event subscriptions must include `app_home_opened`, `member_joined_channel`, `message.channels`, and `message.groups` when testing or running builds in private channels. They require `channels:history`, `channels:read`, `groups:history`, `users:read`, `im:write`, and `reactions:write`. After adding a scope or event subscription, reinstall the Slack app so Slack grants the scope and begins delivery.
 
 - `/waypoint` → `https://api.waypoint.hackclub.com/slack/commands`
 - Interactivity & Shortcuts request URL → `https://api.waypoint.hackclub.com/slack/interactions`
@@ -16,8 +30,8 @@ Enable the App Home Messages tab. The app publishes the participant's current on
 
 When a participant chooses **Finish building**, ROSie posts and edits one reply in that build's public thread. The participant's next ordinary thread message is the public work update; Waypoint stores only that message after matching its channel and root timestamp to an explicitly initiated completion. Hardware recordings are selected privately through the Attach Lapse modal and never posted to Slack.
 
-Minimum bot scopes: `chat:write`, `commands`, `channels:history` for public thread-native completion replies, `groups:history` for private testing channels, and `users:read` only if you choose to enrich participant names. Add `im:write` only when enabling the optional reminder worker. Add no scopes that are not used. Install the app only after `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN`, `PUBLIC_URL`, `AIRTABLE_*`, and `WAYPOINT_APP_SECRET` are configured.
+Required bot scopes are `chat:write`, `commands`, `channels:history`, `channels:read`, `groups:history`, `reactions:write`, `users:read`, and `im:write`. The latter two identify human members and open their one private welcome DM after a `#waypoint` join. Install the app only after `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN`, `PUBLIC_URL`, `AIRTABLE_*`, and `WAYPOINT_APP_SECRET` are configured.
 
-Slack calls are HMAC-verified against the raw request body and rejected if older than five minutes. The service does not send proactive messages, grants, or fulfillment actions.
+Slack calls are HMAC-verified against the raw request body and rejected if older than five minutes. The service sends only the one persisted private welcome described above; it does not send grants or fulfillment actions.
 
 External-select suggestions use the same Interactivity URL; no extra Slack endpoint or history scope is needed. The Lapse picker searches all participant-owned published public and unlisted recordings, including recordings beyond the first 100. Waypoint requests only `timelapse:read` and `user:read`. The Lapse token expires; reconnecting is expected when a later sync says it has expired.

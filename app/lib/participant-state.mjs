@@ -31,14 +31,7 @@ function stageProgress(project, sessions) {
   return { started, available, recommended, startedAt };
 }
 
-export async function getParticipantState(slackId) {
-  const user = await store.getUserBySlack(slackId);
-  if (!user) return { stage: 'NEW', user: null, project: null, activeSession: null };
-  const projects = await store.projectsForUser(user.id);
-  const project = projects[0] || null;
-  const activeSessions = await store.openSessionsForUser(user.id);
-  const activeSession = activeSessions.sort((a, b) => Date.parse(field(b, 'Started At')) - Date.parse(field(a, 'Started At')))[0] || null;
-  const stageProgression = project ? stageProgress(project, await store.sessionsForProject(project.id)) : { started: {}, available: { pcb: true }, recommended: 'pcb', startedAt: {} };
+export function participantStage({ user, project, activeSession }) {
   const programStatus = String(field(user, 'Program Status'));
   let stage = 'READY_TO_BUILD';
   if (programStatus.startsWith('Banned') || programStatus.startsWith('Paused')) stage = 'BLOCKED';
@@ -47,12 +40,23 @@ export async function getParticipantState(slackId) {
   // greet the participant once, then resume the exact missing step later.
   else if (!field(user, 'Hack Club ID') && field(user, 'Onboarding Stage') === 'NEW') stage = 'NEW';
   else if (!field(user, 'Hack Club ID')) stage = 'NEEDS_AUTH';
-  // Pending is not eligibility. The program team (or the authoritative Auth
-  // claim) must resolve it before the participant can begin Waypoint.
-  else if (field(user, 'Eligibility') !== 'Eligible') stage = 'ELIGIBILITY_PENDING';
+  // Eligibility is checked only at final submission. The established account
+  // connection sequence still makes tracking reliable before a build starts.
   else if (!field(user, 'Hackatime Token')) stage = 'NEEDS_HACKATIME';
   else if (!field(user, 'Lapse Token')) stage = 'NEEDS_LAPSE';
   else if (!project) stage = 'NEEDS_PROJECT';
   else if (activeSession) stage = 'ACTIVE_SESSION';
+  return stage;
+}
+
+export async function getParticipantState(slackId) {
+  const user = await store.getUserBySlack(slackId);
+  if (!user) return { stage: 'NEW', user: null, project: null, activeSession: null };
+  const projects = await store.projectsForUser(user.id);
+  const project = projects[0] || null;
+  const activeSessions = await store.openSessionsForUser(user.id);
+  const activeSession = activeSessions.sort((a, b) => Date.parse(field(b, 'Started At')) - Date.parse(field(a, 'Started At')))[0] || null;
+  const stageProgression = project ? stageProgress(project, await store.sessionsForProject(project.id)) : { started: {}, available: { pcb: true }, recommended: 'pcb', startedAt: {} };
+  const stage = participantStage({ user, project, activeSession });
   return { stage, user, projects, project, activeSession, stageProgression };
 }

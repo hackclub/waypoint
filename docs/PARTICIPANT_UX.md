@@ -2,6 +2,8 @@
 
 The root private view is **Your Waypoint**. Its modal title is the only page title. It shows one contextual greeting, robot name with compact tracked time, and numbered stages:
 
+The public website's **Join #waypoint** link opens the dedicated Hack Club Auth onboarding scenario. A successful join puts the participant in `#waypoint` and `#waypoint-announcements`; ROSie sends one private welcome after their `#waypoint` membership event. It does not create a robot or complete Waypoint setup. In Slack, Hack Club Auth, Hackatime, Lapse, and a robot name remain the required onboarding sequence before building. Eligibility is checked when the participant opens the official final submission, never before they can join, read guides, or complete onboarding.
+
 1. PCB — Design the control board.
 2. Chassis — Design the body of your robot.
 3. Firmware — Build your starter ROS 2 package.

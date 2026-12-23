@@ -26,6 +26,11 @@ export function pickDialogue(options, random = Math.random) {
 // without accidentally changing a functional instruction.
 export const dialogue = {
   welcome: [{ emoji: emoji.welcome, text: "haii frenn!! i'm ROSie! i'm really bad at finding my way around, so i've decided to build robots that can explore for me. wanna help me make one?" }],
+  channelWelcome: [
+    { emoji: emoji.rosie, text: 'haii frenn!! welcome to waypoint!\n\nwanna build a robot with me? run `/waypoint` in <#CHANNEL> and we can get started! :rosie-jam:' },
+    { emoji: emoji.welcome, text: 'hey, welcome to waypoint!\n\nrun `/waypoint` in <#CHANNEL> whenever you want to give a robot a little brain :3' },
+    { emoji: emoji.rosie, text: 'welcome in!! i have some robot exploring to do. run `/waypoint` in <#CHANNEL> and we can make one together!' },
+  ],
   returning: [{ emoji: emoji.rosie, text: 'hey, welcome back!' }, { emoji: emoji.rosie, text: 'ooo, you’re back!' }],
   loadingRobot: [{ emoji: emoji.loading, text: "one sec, i'm finding your robot..." }],
   loadingLapse: [{ emoji: emoji.question, text: "lemme find your Lapse recordings..." }],
@@ -33,10 +38,10 @@ export const dialogue = {
   publishing: [{ emoji: emoji.start, text: 'putting your build up in #waypoint...' }],
   saving: [{ emoji: emoji.waypointSpin, text: "saving what you've made..." }],
   pcb: [{ emoji: emoji.welcome, text: 'ooo, electronics!!' }],
-  chassis: [{ emoji: emoji.start, text: 'time to give our robot a body!' }],
-  software: [{ emoji: emoji.software, text: "let's teach our robot some tricks!" }],
+  chassis: [{ emoji: emoji.start, text: 'time to give your robot a body!' }],
+  software: [{ emoji: emoji.software, text: "let's teach your robot some tricks!" }],
   completion: [{ emoji: emoji.question, text: 'what did you get done? did anything get in your way?' }, { emoji: emoji.question, text: "how'd it go? tell us what worked and what didn't." }, { emoji: emoji.question, text: 'what did you figure out today?' }],
-  celebration: [{ emoji: emoji.completion, text: 'nice work!! our little robot is getting closer.' }, { emoji: emoji.completion, text: 'that was a real step forward!' }],
+  celebration: [{ emoji: emoji.completion, text: 'nice work!! your little robot is getting closer.' }, { emoji: emoji.completion, text: 'that was a real step forward!' }],
   encouragement: [{ emoji: emoji.encouragement, text: 'robots can be stubborn sometimes. drop your questions in the thread if you need a hand.' }],
   recovery: [{ emoji: emoji.explain, text: 'your build is safe. let’s get its thread back.' }],
   submission: [{ emoji: emoji.finalSubmission, text: 'almost there! check the requirements, then tell the program team your robot is ready for review.' }],
@@ -183,7 +188,7 @@ export const messages = {
     visibility:
       'your build goal and written scrap will be shared in #waypoint.',
     software:
-      "keep Hackatime running while you code. work outside this session still counts.",
+      "make sure you have Hackatime! work outside this session still counts.",
     hardware:
       "start a Lapse recording before you build. you'll attach it when you're done."
   },

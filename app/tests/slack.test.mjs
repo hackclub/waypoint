@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { blockKitPreviews, categoryStartModal, duration, isWaypointChannel, lapseAttachmentModal, missionControlModal, onboardingBlocks, progressModal, publicSessionBlocks, settingsModal, startSessionModal, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, waypointDashboard } from '../lib/slack.mjs';
 import { acceptsCompletionReply, completionReadiness } from '../lib/store.mjs';
+import { dialogue } from '../lib/copy.mjs';
 
 test('limits ROSie to channels whose names contain waypoint', () => {
   assert.equal(isWaypointChannel('waypoint-general'), true);
@@ -97,7 +98,7 @@ test('public build posts put the robot in the sentence and separate the goal', (
 
 test('thread completion makes the participant reply primary and keeps Lapse private', () => {
   const blocks = threadCompletionBlocks({ focus: 'pcb', sessionId: 'rec1', question: { emoji: ':rosie-think:', text: 'what did you make?' } });
-  assert.match(JSON.stringify(blocks), /Reply to this thread with your next update/);
+  assert.match(JSON.stringify(blocks), /Reply to this thread with your update/);
   const attach = blocks.flatMap((block) => block.elements || []).find((element) => element.action_id === 'wp_attach_lapse');
   assert.equal(attach.value, 'rec1');
   const modal = lapseAttachmentModal({ session: { id: 'rec1' }, lapseTimelapses: [{ id: 'tl1', name: 'board assembly', duration: 123, visibility: 'UNLISTED' }] });
@@ -149,4 +150,21 @@ test('submission and return views use one requirements link and footer Back', ()
     assert.equal(JSON.stringify(view.blocks).includes('Back to Your Waypoint'), false);
   }
   assert.equal(settingsModal({ project: { fields: {} }, user: { fields: {} } }).blocks.some((block) => block.type === 'header' && block.text.text.toLowerCase() === 'settings'), false);
+});
+
+test('submission permits building while withholding the official form until verification', () => {
+  const view = submissionModal({ filloutUrl: 'https://example.com/submit', verified: false, verificationUrl: 'https://example.com/auth', guideUrls: { submission: 'https://example.com/requirements' } });
+  const text = JSON.stringify(view);
+  assert.match(text, /Submission Requirements/);
+  assert.match(text, /Verify Hack Club account/);
+  assert.doesNotMatch(text, /Open submission form/);
+});
+
+test('channel welcomes are short, directed to Waypoint, and use approved ROSie emoji', () => {
+  assert.ok(dialogue.channelWelcome.length >= 3);
+  for (const entry of dialogue.channelWelcome) {
+    assert.match(entry.text, /\/waypoint/);
+    assert.match(entry.text, /<#CHANNEL>/);
+    assert.match(entry.emoji, /^:rosie-/);
+  }
 });

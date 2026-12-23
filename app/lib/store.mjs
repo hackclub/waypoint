@@ -60,6 +60,13 @@ export async function updateOnboarding(userId, stage, extra = {}) {
   });
 }
 
+// This timestamp makes a channel welcome durable across service restarts and
+// duplicate Slack event deliveries. It is deliberately separate from product
+// onboarding: joining a channel never creates a robot or completes setup.
+export async function markWaypointWelcomeSent(userId) {
+  return updateRecord(table('users'), userId, { 'Waypoint Welcome Sent At': now() });
+}
+
 export async function getUser(userId) {
   return getRecord(table('users'), userId);
 }

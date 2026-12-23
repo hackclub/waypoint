@@ -11,6 +11,7 @@ import { IMAGES, LINKS } from '../config';
 import SpeedInsights from '@vercel/speed-insights/astro';
 
 const GUIDES_URL = LINKS.guides;
+const JOIN_WAYPOINT_URL = 'https://api.waypoint.hackclub.com/join';
 const SITE_URL = 'https://waypoint.hackclub.com/';
 const SITE_TITLE = 'Waypoint';
 const SITE_DESCRIPTION =
@@ -461,6 +462,8 @@ const SHARE_IMAGE_URL = new URL(IMAGES.starHero, SITE_URL).toString();
       .center-button {
         display: flex;
         justify-content: center;
+        align-items: center;
+        gap: 0.9rem;
         padding-top: 2rem;
       }
 
@@ -527,6 +530,11 @@ const SHARE_IMAGE_URL = new URL(IMAGES.starHero, SITE_URL).toString();
       }
 
       @media (max-width: 720px) {
+        .center-button {
+          flex-direction: column;
+          align-items: stretch;
+        }
+
         .hero-figure {
           width: 100vw;
           width: 100dvw;
@@ -725,6 +733,13 @@ const SHARE_IMAGE_URL = new URL(IMAGES.starHero, SITE_URL).toString();
               <div class="center-button">
                 <Button href={GUIDES_URL}>
                   Open the guide
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M5 12h14"></path>
+                    <path d="M13 5l7 7-7 7"></path>
+                  </svg>
+                </Button>
+                <Button href={JOIN_WAYPOINT_URL}>
+                  Join #waypoint
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                     <path d="M5 12h14"></path>
                     <path d="M13 5l7 7-7 7"></path>

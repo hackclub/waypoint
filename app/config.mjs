@@ -26,6 +26,7 @@ export const config = {
     signingSecret: optional('SLACK_SIGNING_SECRET'),
     botToken: optional('SLACK_BOT_TOKEN'),
     communityChannelId: optional('SLACK_COMMUNITY_CHANNEL_ID'),
+    announcementsChannelId: optional('SLACK_ANNOUNCEMENTS_CHANNEL_ID'),
     // chat.postMessage accepts a public channel name, so this works without
     // broad conversation-list scopes. Set an ID instead when available.
     fallbackCommunityChannel: optional('SLACK_FALLBACK_COMMUNITY_CHANNEL', 'waypoint-bts-bts'),
@@ -47,6 +48,9 @@ export const config = {
     clientId: optional('HACK_CLUB_AUTH_CLIENT_ID'),
     clientSecret: optional('HACK_CLUB_AUTH_CLIENT_SECRET'),
     authorizationUrl: optional('HACK_CLUB_AUTHORIZATION_URL'),
+    // The dedicated Hack Club Auth scenario provisions the two Waypoint
+    // channels without putting participants through general Slack onboarding.
+    joinUrl: optional('HACK_CLUB_AUTH_JOIN_URL', 'https://auth.hackclub.com/join/waypoint'),
     tokenUrl: optional('HACK_CLUB_TOKEN_URL'),
     userInfoUrl: optional('HACK_CLUB_USERINFO_URL'),
     scopes: optional('HACK_CLUB_AUTH_SCOPES', 'openid profile email'),

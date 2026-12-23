@@ -6,7 +6,7 @@ Create the following tables exactly (or provide their names via the `AIRTABLE_*_
 
 | Table | Fields |
 | --- | --- |
-| `Waypoint Users` | Slack ID, Hack Club ID, Email, Name, Eligibility, Program Status, Hackatime Token, Hackatime User ID, Hackatime Trust, Lapse Token, Joined At, First Seen At, Onboarding Stage, Last Onboarding Activity At, Onboarding Completed At, Administrative Notes, Last Reminder At |
+| `Waypoint Users` | Slack ID, Hack Club ID, Email, Name, Eligibility, Program Status, Hackatime Token, Hackatime User ID, Hackatime Trust, Lapse Token, Joined At, First Seen At, Onboarding Stage, Last Onboarding Activity At, Onboarding Completed At, Waypoint Welcome Sent At, Administrative Notes, Last Reminder At |
 | `Waypoint Projects` | Project Name, Participant, Robot Description, Repo URL, Hackatime Projects, PCB Status, Chassis Status, Software Status, Status, Archived At, Hackatime Seconds, PCB Seconds, Chassis Seconds, Tracked Seconds, Eligible Seconds, Approved Seconds, Last Synced At, Hackatime Trust, Lapse Timelapses, Lapse Evidence URLs, Last Lapse Synced At, Reviewer Feedback, Reviewer Justification, Reviewed At, Created At |
 | `Waypoint Sessions` | Project, Participant, Focus, Goal, Session Status, Started At, Finished At, Cancelled At, Progress, Evidence URL, Evidence Review State, Lapse Timelapse ID, Lapse Duration Seconds, Lapse Visibility, Slack Channel ID, Slack Message TS, Slack Completion Message TS, Operation ID, Publish Error, Tracking Guidance |
 | `Waypoint Submissions` | Optional internal mirror for Fillout notification data. It is not the standard YSWS submission table. |
@@ -45,6 +45,6 @@ No existing records are deleted or rewritten. Old sessions without `Session Stat
 
 ## Onboarding migration
 
-Add the four user fields `First Seen At`, `Onboarding Stage`, `Last Onboarding Activity At`, and `Onboarding Completed At`. They allow Waypoint to retain only a Slack identity when someone opens ROSie for the first time, then resume the exact required connection step after they close Slack. They do not create a second participant record or store OAuth credentials outside the existing encrypted provider-token fields. Add `Administrative Notes`, `Archived At`, and `Evidence Review State` for the administrative workspaces; these are internal-only values and are never posted to Slack.
+Add the five user fields `First Seen At`, `Onboarding Stage`, `Last Onboarding Activity At`, `Onboarding Completed At`, and `Waypoint Welcome Sent At`. They allow Waypoint to retain only a Slack identity when someone opens ROSie for the first time, resume setup after they close Slack, and send at most one private `#waypoint` welcome across restarts and Slack retries. They do not create a second participant record or store OAuth credentials outside the existing encrypted provider-token fields. Add `Administrative Notes`, `Archived At`, and `Evidence Review State` for the administrative workspaces; these are internal-only values and are never posted to Slack.
 
 `Hackatime Projects` is now JSON text containing the selected, provider-returned project names (for example `["robot-firmware","robot-bringup"]`). Existing comma-separated values remain readable during migration. Do not edit provider-reported time totals to make a review decision; use `Approved Seconds` for the human decision.
