@@ -14,9 +14,9 @@ const GUIDES_URL = LINKS.guides;
 const JOIN_WAYPOINT_URL = 'https://api.waypoint.hackclub.com/join';
 const SITE_URL = 'https://waypoint.hackclub.com/';
 const SITE_TITLE = 'Waypoint';
-const SITE_DESCRIPTION =
-  'A Hack Club YSWS where students design a PCB, chassis, and starter ROS2 package, then bring a real robot to life.';
-const SHARE_IMAGE_URL = new URL(IMAGES.starHero, SITE_URL).toString();
+const SITE_DESCRIPTION = "Build a robot from scratch, and we'll ship you the parts for free!";
+const SHARE_IMAGE_URL = new URL('/images/waypoint/social-preview.jpg', SITE_URL).toString();
+const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoint logo';
 ---
 
 <!DOCTYPE html>
@@ -37,11 +37,15 @@ const SHARE_IMAGE_URL = new URL(IMAGES.starHero, SITE_URL).toString();
     <meta property="og:type" content="website" />
     <meta property="og:url" content={SITE_URL} />
     <meta property="og:image" content={SHARE_IMAGE_URL} />
-    <meta property="og:image:alt" content="Waypoint star logo" />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="600" />
+    <meta property="og:image:alt" content={SHARE_IMAGE_ALT} />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={SITE_TITLE} />
     <meta name="twitter:description" content={SITE_DESCRIPTION} />
     <meta name="twitter:image" content={SHARE_IMAGE_URL} />
+    <meta name="twitter:image:alt" content={SHARE_IMAGE_ALT} />
     <style set:html={SITE_LOADER_CSS}></style>
     <script set:html={SITE_LOADER_SCRIPT}></script>
     <link rel="preload" href="/fonts/press-start-2p-400-latin.woff2" as="font" type="font/woff2" crossorigin />
