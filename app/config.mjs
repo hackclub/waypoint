@@ -48,9 +48,6 @@ export const config = {
     clientId: optional('HACK_CLUB_AUTH_CLIENT_ID'),
     clientSecret: optional('HACK_CLUB_AUTH_CLIENT_SECRET'),
     authorizationUrl: optional('HACK_CLUB_AUTHORIZATION_URL'),
-    // The dedicated Hack Club Auth scenario provisions the two Waypoint
-    // channels without putting participants through general Slack onboarding.
-    joinUrl: optional('HACK_CLUB_AUTH_JOIN_URL', 'https://auth.hackclub.com/join/waypoint'),
     tokenUrl: optional('HACK_CLUB_TOKEN_URL'),
     userInfoUrl: optional('HACK_CLUB_USERINFO_URL'),
     scopes: optional('HACK_CLUB_AUTH_SCOPES', 'openid profile email'),

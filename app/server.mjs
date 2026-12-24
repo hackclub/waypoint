@@ -826,7 +826,7 @@ async function publishHome(slackId) {
 
 async function handleAuthCallback(url, response) {
   const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
-  if (!state || !['auth', 'admin_login'].includes(state.type) || !url.searchParams.get('code')) return send(response, 400, 'This sign-in link is invalid or expired. Return to Slack and try again.');
+  if (!state || !['auth', 'admin_login', 'website_join'].includes(state.type) || !url.searchParams.get('code')) return send(response, 400, 'This sign-in link is invalid or expired. Return to Waypoint and try again.');
   let token;
   try {
     token = await oauthToken('Hack Club Auth', config.auth.tokenUrl, { grant_type: 'authorization_code', code: url.searchParams.get('code'), redirect_uri: absolute('/auth/callback'), client_id: config.auth.clientId, client_secret: config.auth.clientSecret });
@@ -837,6 +837,10 @@ async function handleAuthCallback(url, response) {
   const profileResponse = await fetch(config.auth.userInfoUrl, { headers: { Authorization: `Bearer ${token.access_token}` } });
   if (!profileResponse.ok) throw new Error(`Hack Club Auth userinfo failed (${profileResponse.status})`);
   const profile = identity(await profileResponse.json());
+  if (state.type === 'website_join') {
+    if (!profile.hackClubId) return send(response, 502, 'Hack Club Auth did not return an account. Please try joining Waypoint again.');
+    return send(response, 302, '', { Location: 'https://hackclub.slack.com/app_redirect?channel=C0ASG1GCBA8' });
+  }
   if (state.type === 'auth') {
     const user = await store.upsertUserFromSlack({ slackId: state.slackId, ...profile });
     await store.updateOnboarding(user.id, 'NEEDS_HACKATIME');
@@ -933,7 +937,8 @@ async function handler(request, response) {
       return send(response, 302, '', { Location: authUrl(signedToken(config.appSecret, { type: 'admin_login', returnTo: '/admin' }, 600)) });
     }
     if (request.method === 'GET' && url.pathname === '/join') {
-      return send(response, 302, '', { Location: config.auth.joinUrl });
+      if (!integrationStatus().auth || !config.appSecret) return send(response, 503, 'Waypoint joining is being configured. Please try again shortly.');
+      return send(response, 302, '', { Location: authUrl(signedToken(config.appSecret, { type: 'website_join' }, 10 * 60)) });
     }
     // Await route handlers so their failures stay inside this try/catch. Returning
     // their promise directly lets a rejected callback escape Node's HTTP handler

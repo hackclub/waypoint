@@ -6,7 +6,7 @@ Waypoint is a Hack Club robotics YSWS where a young builder progressively makes 
 
 - One robot and one active public build session per participant.
 - Hack Club Auth, Hackatime, and Lapse connections plus a robot name are required before building. Eligibility verification is required only to submit a robot for review.
-- Joining the Waypoint Slack channels uses the dedicated Hack Club Auth multi-channel-guest scenario. Website joining never creates a robot or completes Waypoint onboarding.
+- Website joining uses Hack Club Auth and returns the participant to the Waypoint Slack channel. Hack Club controls workspace provisioning and channel access. Website joining never creates a robot or completes Waypoint onboarding.
 - PCB starts the journey. A successfully published PCB session unlocks chassis and firmware. Chassis is the preferred next stage; firmware is an available alternative. Previously unlocked work remains available.
 - Starting a stage is not completing it. Participants never manage component completion or milestones.
 - Existing legitimate work retains stage access through historical sessions and source-specific tracked work.

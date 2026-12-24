@@ -172,7 +172,7 @@ test('the loader star is inlined and the global media observer is absent', () =>
 test('the homepage places Join #waypoint beside the guide button and stacks the group on mobile', () => {
   const source = readFileSync(new URL('../src/pages/index.astro', import.meta.url), 'utf8');
   assert.match(source, /const JOIN_WAYPOINT_URL = 'https:\/\/api\.waypoint\.hackclub\.com\/join';/);
-  assert.match(source, /Open the guide[\s\S]*Join #waypoint/);
-  assert.match(source, /\.center-button \{[\s\S]*justify-content: center;[\s\S]*gap: 0\.9rem;/);
+  assert.match(source, /Join #waypoint[\s\S]*Open the guide/);
+  assert.match(source, /\.center-button \{[\s\S]*justify-content: center;[\s\S]*gap: 2rem;/);
   assert.match(source, /@media \(max-width: 720px\) \{[\s\S]*\.center-button \{[\s\S]*flex-direction: column;/);
 });

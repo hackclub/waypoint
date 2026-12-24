@@ -2,13 +2,13 @@
 
 ## Website joining
 
-The landing page's **Join #waypoint** link goes to `https://api.waypoint.hackclub.com/join`, which redirects to the dedicated [Hack Club Auth](https://auth.hackclub.com/join/waypoint) Waypoint scenario. It never creates an Airtable participant, robot, or completed onboarding record from this browser flow.
+The landing page's **Join #waypoint** link goes to `https://api.waypoint.hackclub.com/join`, which starts the existing Hack Club Auth OAuth flow. After successful authorization, Waypoint redirects the browser to `#waypoint` in Slack. The browser flow does not create an Airtable participant, robot, or completed onboarding record.
 
-Set `SLACK_COMMUNITY_CHANNEL_ID` to `#waypoint`'s ID and `SLACK_ANNOUNCEMENTS_CHANNEL_ID` to `#waypoint-announcements`' ID. The corresponding Auth scenario must use those same IDs. Set `HACK_CLUB_AUTH_JOIN_URL=https://auth.hackclub.com/join/waypoint` unless Auth is self-hosted.
+Set `SLACK_COMMUNITY_CHANNEL_ID` to `#waypoint`'s ID and `SLACK_ANNOUNCEMENTS_CHANNEL_ID` to `#waypoint-announcements`' ID. The corresponding Auth scenario must use those same IDs. The Slack redirect points to Waypoint's production channel ID independently of the bot's testing-channel configuration.
 
-The Auth scenario is the supported program-specific entry point. It creates multi-channel guests and assigns only `#waypoint` and `#waypoint-announcements`.
+The Auth application must be configured by Hack Club Auth administrators with the `waypoint` onboarding scenario for new accounts. Auth's current scenario uses full Slack membership and its standard tutorial. OAuth authorization and a channel link alone do not guarantee that existing members are invited or that a new member's channel assignment has finished; Slack and Hack Club Auth control provisioning and access.
 
-Do not add `#slack-welcome-start` or general workspace channels: general Slack onboarding is not a Waypoint prerequisite. After an HQ maintainer merges the Auth PR, they must deploy it and configure the Waypoint Auth application to use the `waypoint` onboarding scenario. The existing Waypoint Auth client retains `https://api.waypoint.hackclub.com/auth/callback` and `openid profile email` for its in-Slack account connection.
+The existing Waypoint Auth client must retain `https://api.waypoint.hackclub.com/auth/callback` and `openid profile email` for website joining and its in-Slack account connection.
 
 ## ROSie app
 
