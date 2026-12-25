@@ -32,6 +32,7 @@ The power section gives the board the voltages the robot needs and adds a power 
 Press `A` and add:
 
 - `Connector:Barrel_Jack`
+- `WaypointCarePackage:AOD417`
 - `WaypointCarePackage:KFC7x7_Latching_DPDT`
 - `WaypointCarePackage:DROK_BUCK_MODULE`
 
@@ -41,9 +42,11 @@ Place them roughly like this:
 
 Press `P` to add power symbols. Place `+BATT`, `+9V`, `+5V`, and `GND`.
 
-Press `W` to draw wires. Wire the barrel jack, switch, buck converter, and power symbols to match the completed section below. The buck input and `EN` pin go to switched `+9V`, the buck negative pins go to `GND`, and the output goes to `+5V`.
+Press `W` to draw wires. Wire the barrel jack, MOSFET, switch, buck converter, and power symbols to match the completed section below. The buck input and `EN` pin go to switched `+9V`, the buck negative pins go to `GND`, and the output goes to `+5V`.
 
 ![Completed power stage with wires and a labeled power box](../../../assets/guides/pcb-guide/power-stage-complete.png)
+
+The AOD417 is a P-channel MOSFET that protects your board if the battery is ever connected backwards.
 
 :::tip[Tip]
 It is good practice to put related electrical components together inside a rectangle with text that names what they do.
@@ -141,6 +144,7 @@ Use these assignments for the main parts you can find in your kit:
 | Symbol | Footprint |
 | --- | --- |
 | `Connector:Barrel_Jack` | `Connector_BarrelJack:BarrelJack_Horizontal` |
+| `WaypointCarePackage:AOD417` | `WaypointCarePackage:AOD417_TO-252_HandSolder` |
 | `WaypointCarePackage:KFC7x7_Latching_DPDT` | `WaypointCarePackage:KFC7x7_Latching_DPDT_Blue` |
 | `WaypointCarePackage:DROK_BUCK_MODULE` | `WaypointCarePackage:LOW_DROK_BUCK_MODULE` |
 | `WaypointCarePackage:DRV8833_MODULE` | `WaypointCarePackage:DRV8833_MODULE` |
@@ -178,6 +182,10 @@ Select the `Edge.Cuts` layer and draw the board outline around your parts. Use t
 
 :::tip[Tip]
 Be intentional in your part placements, and dont be afraid to move things around as you work on your design! For example, I have LEDs on my PCB facing downwards to provide my robot with underglow lighting!
+:::
+
+:::note[Using the SK6812 MINI-E LEDs?]
+Use the `WaypointCarePackage:SK6812MINI_E_CORRECTED` footprint. The LED shines through the hole in the board.
 :::
 
 ### Check The Fit In 3D
@@ -222,7 +230,7 @@ Routing turns the ratsnest into copper tracks.
 
 Press `X`, click a connected pad, follow the ratsnest, and click the destination pad. Use `F.Cu` for front copper and `B.Cu` for back copper. If you need to change layers while routing, press `V` to place a via.
 
-Use the wider predefined trace width for power and motor paths. Use the smaller width for GPIO and I2C.
+Use the wider predefined trace width for power and motor paths, including the MOSFET's drain and source. Use the smaller width for GPIO and I2C.
 
 ![Completed routing with a GND copper pour](../../../assets/guides/pcb-guide/complete-routing-and-gnd-pour.png)
 

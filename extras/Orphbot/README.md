@@ -17,6 +17,7 @@ It serves as an example for the [Waypoint YSWS](https://www.waypoint.hackclub.co
 * A dual color top design
 * 128x64 OLED Display
 * A 9v Battery
+* Reverse polarity protection (AOD417 P-channel MOSFET, LCSC C19100583)
 * 6 SK6812 MINI E LEDs
 * 4 Drive Motors
 * An MPU6050

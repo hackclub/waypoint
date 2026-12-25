@@ -1,0 +1,275 @@
+(footprint "AOD417_TO-252_HandSolder"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "AOD417 P-channel MOSFET, TO-252/DPAK, gate and source pads lengthened for hand soldering. Pads: 1 Gate, 2 Drain (tab), 3 Source. LCSC C19100583")
+	(tags "AOD417 DPAK TO-252 PMOS MOSFET hand solder reverse polarity")
+	(property "Reference" "REF**"
+		(at 0 -4.5 0)
+		(layer "F.SilkS")
+		(uuid "07b97a8a-5b3e-4f5f-ab3e-f954eca42313")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "AOD417_TO-252_HandSolder"
+		(at 0 4.5 0)
+		(layer "F.Fab")
+		(uuid "1cda6483-c2b5-4ba9-b56d-1bb47f95630e")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr smd)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_line
+		(start -3.31 -3.45)
+		(end -3.31 -3.18)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "a884f9cc-b38d-473a-95d0-c0f08a1ebedc")
+	)
+	(fp_line
+		(start -3.31 3.45)
+		(end -3.31 3.18)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "3fa17207-07b9-4825-9ff4-722570c30972")
+	)
+	(fp_line
+		(start 3.11 -3.45)
+		(end -3.31 -3.45)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "39f38c11-54f2-49d0-80ad-6b5e5b91efb7")
+	)
+	(fp_line
+		(start 3.11 3.45)
+		(end -3.31 3.45)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "d33e85dd-bbac-42a3-89ef-c683172751d1")
+	)
+	(fp_poly
+		(pts
+			(xy -5.04 -3.14)
+			(xy -5.38 -3.61)
+			(xy -4.7 -3.61)
+		)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(fill yes)
+		(layer "F.SilkS")
+		(uuid "2553aaff-8f17-493d-8543-f95a56f52ded")
+	)
+	(fp_rect
+		(start -7.59 -3.5)
+		(end 4.71 3.5)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.CrtYd")
+		(uuid "d5492131-5097-43af-9150-4e0dbbb4e455")
+	)
+	(fp_line
+		(start -5.81 -2.655)
+		(end -5.81 -1.905)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "5f12359f-cd5b-4898-adae-293426887294")
+	)
+	(fp_line
+		(start -5.81 -1.905)
+		(end -3.11 -1.905)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "e6fcaae4-79a1-410f-982f-f031e033a47b")
+	)
+	(fp_line
+		(start -5.81 1.905)
+		(end -5.81 2.655)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "a053b45e-ea54-4c91-aa97-1e71675d2dab")
+	)
+	(fp_line
+		(start -5.81 2.655)
+		(end -3.11 2.655)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "215ad3d5-5e4a-44ab-af9b-808a8b6b6f10")
+	)
+	(fp_line
+		(start -3.11 1.905)
+		(end -5.81 1.905)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "140660ac-da8b-4495-b4e6-a77b22357f22")
+	)
+	(fp_line
+		(start -2.705 -2.655)
+		(end -5.81 -2.655)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "a4a0026d-bd63-4e4e-8110-cd98c733b9a2")
+	)
+	(fp_line
+		(start 3.11 -2.7)
+		(end 4.11 -2.7)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "5226d3bb-6e40-4f4e-a4e5-91d282b93b22")
+	)
+	(fp_line
+		(start 4.11 -2.7)
+		(end 4.11 2.7)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "a8b002aa-61df-400f-9e26-5341ca9c80b0")
+	)
+	(fp_line
+		(start 4.11 2.7)
+		(end 3.11 2.7)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "c6c9f571-5898-40b5-bb5a-7edc15fb93b7")
+	)
+	(fp_poly
+		(pts
+			(xy 3.11 -3.25)
+			(xy 3.11 3.25)
+			(xy -3.11 3.25)
+			(xy -3.11 -2.25)
+			(xy -2.11 -3.25)
+		)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "857a08da-e9da-480b-b798-81c35cf696fb")
+	)
+	(fp_text user "${REFERENCE}"
+		(at 0 0 0)
+		(layer "F.Fab")
+		(uuid "0f30f576-2b58-4ab6-a026-63bdbf1e26f8")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(pad "" smd roundrect
+		(at -0.415 -1.525)
+		(size 3.05 2.75)
+		(layers "F.Paste")
+		(uuid "83fd1a80-800c-43e2-855b-400f6569ed85")
+		(roundrect_rratio 0.090909)
+	)
+	(pad "" smd roundrect
+		(at -0.415 1.525)
+		(size 3.05 2.75)
+		(layers "F.Paste")
+		(uuid "d2f2efe9-5907-4924-a786-f86085d0c06a")
+		(roundrect_rratio 0.090909)
+	)
+	(pad "" smd roundrect
+		(at 2.935 -1.525)
+		(size 3.05 2.75)
+		(layers "F.Paste")
+		(uuid "0008548a-c314-46b7-aa7b-b69d10b10f60")
+		(roundrect_rratio 0.090909)
+	)
+	(pad "" smd roundrect
+		(at 2.935 1.525)
+		(size 3.05 2.75)
+		(layers "F.Paste")
+		(uuid "f1134fe5-ee76-49de-afed-9b2450a6b840")
+		(roundrect_rratio 0.090909)
+	)
+	(pad "1" smd roundrect
+		(at -5.64 -2.28)
+		(size 3.4 1.2)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(uuid "f8e2ecc3-6652-487a-b61b-c030a9081561")
+		(roundrect_rratio 0.208333)
+	)
+	(pad "2" smd roundrect
+		(at 1.26 0)
+		(size 6.4 5.8)
+		(layers "F.Cu" "F.Mask")
+		(uuid "bcd92cba-aca9-4ebf-8294-59f47761bee1")
+		(roundrect_rratio 0.043103)
+	)
+	(pad "3" smd roundrect
+		(at -5.64 2.28)
+		(size 3.4 1.2)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(uuid "b9d7c7af-958a-4a1e-a047-8c0c674cf408")
+		(roundrect_rratio 0.208333)
+	)
+	(embedded_fonts no)
+	(model "${KIPRJMOD}/libraries/WaypointCarePackage.pretty/TO-252-2.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)
