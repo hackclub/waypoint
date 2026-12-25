@@ -6,6 +6,10 @@ import { Image } from 'astro:assets';
 import heroBackground from '../assets/waypoint/hero-background.png';
 import heroHeidi from '../assets/waypoint/hero-heidi.png';
 import heroRobot from '../assets/waypoint/hero-robot.png';
+import robotWorkbench from '../assets/waypoint/robot-workbench.png';
+import stepPcb from '../assets/waypoint/step-pcb.png';
+import stepChassis from '../assets/waypoint/step-chassis.png';
+import stepCode from '../assets/waypoint/step-code.png';
 import { SITE_LOADER_CSS, SITE_LOADER_SCRIPT } from '../lib/site-loader.mjs';
 import { IMAGES, LINKS } from '../config';
 import SpeedInsights from '@vercel/speed-insights/astro';
@@ -200,7 +204,7 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
 
       .hero-title {
         margin: 0;
-        font-size: clamp(2.4rem, 8vw, 5.6rem);
+        font-size: clamp(2.2rem, 7vw, 4.9rem);
         line-height: 1.25;
         text-transform: uppercase;
         overflow-wrap: anywhere;
@@ -373,6 +377,10 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
         position: relative;
         isolation: isolate;
         z-index: 11;
+        display: flex;
+        flex-direction: column;
+        /* Always cover the hero overlap so nothing scrolls below the footer. */
+        min-height: var(--hero-viewport);
         margin-top: calc(-1 * var(--hero-overlap));
         padding: 0 1.25rem 0;
         background: transparent;
@@ -392,6 +400,9 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
       .content-inner {
         position: relative;
         z-index: 1;
+        display: flex;
+        flex: 1 0 auto;
+        flex-direction: column;
         width: min(900px, 100%);
         margin: 0 auto;
       }
@@ -404,13 +415,6 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
 
       .section {
         padding: 3.5rem 0 0;
-      }
-
-      .section-kicker {
-        font-size: 0.74rem;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: var(--red);
       }
 
       .section-title {
@@ -427,40 +431,56 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
         line-height: 2;
       }
 
+      .text-link {
+        color: var(--gold);
+        text-decoration: underline;
+        text-underline-offset: 0.25em;
+      }
+
+      .text-link:hover {
+        color: var(--ink);
+      }
+
       .steps {
         display: grid;
-        gap: 1.7rem;
-        margin-top: 2rem;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 2rem;
+        /* Break out of the text column so the illustrations can be large. */
+        width: min(1200px, calc(100vw - 4rem));
+        margin: 2.25rem 0 0 50%;
+        padding: 0;
+        list-style: none;
+        transform: translateX(-50%);
       }
 
       .step {
-        display: grid;
-        grid-template-columns: 3.4rem 1fr;
-        gap: 1rem;
-        align-items: start;
         min-width: 0;
       }
 
-      .step > div {
-        min-width: 0;
+      .step-art {
+        overflow: hidden;
+        aspect-ratio: 1;
+        border: 2px solid var(--ink);
+        background: var(--ink);
+        box-shadow: 6px 6px 0 var(--red);
       }
 
-      .step-number {
-        font-size: 0.8rem;
-        line-height: 2;
-        color: var(--gold);
+      .step-art img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
       }
 
       .step-title {
+        margin: 1.6rem 0 0;
         font-size: 0.85rem;
+        font-weight: 400;
         line-height: 1.9;
         text-transform: uppercase;
       }
 
-      .step-body {
-        margin-top: 0.55rem;
-        font-size: 0.98rem;
-        line-height: 1.95;
+      .step-number {
+        color: var(--gold);
       }
 
       .center-button {
@@ -487,8 +507,22 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
         color: color-mix(in srgb, var(--ink) 86%, var(--bg));
       }
 
+      /* The photo's black is baked to --bg, so it melts into the page. */
+      .robot-photo {
+        margin-top: 1rem;
+      }
+
+      .robot-photo img {
+        width: 100%;
+        height: auto;
+      }
+
+      .content-inner > .section:last-of-type {
+        margin-bottom: 1rem;
+      }
+
       .site-footer {
-        margin-top: 4rem;
+        margin-top: auto;
         padding: 1.15rem 0 1.25rem;
         border-top: 1px solid color-mix(in srgb, var(--ink) 28%, var(--bg));
         color: color-mix(in srgb, var(--ink) 58%, var(--bg));
@@ -563,9 +597,21 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
           width: 64px;
         }
 
-        .step {
-          grid-template-columns: 1fr;
-          gap: 0.4rem;
+        /* Crop to the robot, which sits right of center. */
+        .robot-photo img {
+          height: 46vw;
+          object-fit: cover;
+          object-position: 88% 50%;
+          -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%);
+          mask-image: linear-gradient(90deg, transparent, #000 14%);
+        }
+
+        .steps {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 2.5rem;
+          width: 100%;
+          margin-left: 0;
+          transform: none;
         }
       }
 
@@ -693,42 +739,28 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
             </a>
 
             <section class="section" aria-labelledby="steps-title" tabindex="-1">
-              <div class="section-kicker pixel-font">01 02 03</div>
               <h2 id="steps-title" class="section-title pixel-font" tabindex="-1">Create a ROS2 robot</h2>
 
-              
-
-              <div class="steps">
-                <article class="step">
-                  <div class="step-number pixel-font">01</div>
-                  <div>
-                    <div class="step-title pixel-font">Design the control PCB</div>
-                    <div class="step-body">
-                      Build the custom board that powers your robot, drives motors, reads sensors, and acts as the center of the whole system.
-                    </div>
+              <ol class="steps">
+                <li class="step">
+                  <div class="step-art">
+                    <Image src={stepPcb} format="webp" widths={[400, stepPcb.width]} sizes="(max-width: 720px) 92vw, 380px" alt="Custom robot control PCB layout with red and blue traces" />
                   </div>
-                </article>
-
-                <article class="step">
-                  <div class="step-number pixel-font">02</div>
-                  <div>
-                    <div class="step-title pixel-font">Design the chassis</div>
-                    <div class="step-body">
-                      Design the body your robot lives in, from its looks to the way it moves through the world.
-                    </div>
+                  <h3 class="step-title pixel-font"><span class="step-number">1.</span> Design the control PCB</h3>
+                </li>
+                <li class="step">
+                  <div class="step-art">
+                    <Image src={stepChassis} format="webp" widths={[400, stepChassis.width]} sizes="(max-width: 720px) 92vw, 380px" alt="CAD cutaway of a grey and orange robot chassis" />
                   </div>
-                </article>
-
-                <article class="step">
-                  <div class="step-number pixel-font">03</div>
-                  <div>
-                    <div class="step-title pixel-font">Build the starter ROS2 package</div>
-                    <div class="step-body">
-                      Give your robot a software starting point so its ready to become a real ROS2 build.
-                    </div>
+                  <h3 class="step-title pixel-font"><span class="step-number">2.</span> Design the chassis</h3>
+                </li>
+                <li class="step">
+                  <div class="step-art">
+                    <Image src={stepCode} format="webp" widths={[400, stepCode.width]} sizes="(max-width: 720px) 92vw, 380px" alt="Python code for a ROS2 launch file" />
                   </div>
-                </article>
-              </div>
+                  <h3 class="step-title pixel-font"><span class="step-number">3.</span> Build the starter ROS2 package</h3>
+                </li>
+              </ol>
 
               <p class="section-text">
                 Don't know where to start? Check out the guide for detailed instructions, tips, and resources!
@@ -755,11 +787,13 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
             <section class="section" id="how-it-works" aria-labelledby="how-title">
               <div class="divider"></div>
               <div style="padding-top: 3rem;">
-                <div class="section-kicker pixel-font">How it works</div>
                 <h2 id="how-title" class="section-title pixel-font">What exactly is this?</h2>
                 <p class="section-text">
-                  Waypoint is a You Ship, We Ship (YSWS) where you design your own robot, give it code, and then we ship your design to you! Join the Slack to stay up to date, ask questions, and see what other people are building.
+                  Waypoint is a You Ship, We Ship (YSWS) where you design your own robot, give it code, and then we ship your design to you! <a class="text-link" href={JOIN_WAYPOINT_URL}>Join the Slack</a> to stay up to date, ask questions, and see what other people are building.
                 </p>
+              </div>
+              <div class="robot-photo">
+                <Image src={robotWorkbench} format="webp" quality={82} widths={[900, 1350, 1800]} sizes="(max-width: 720px) 140vw, 900px" alt="A partly built Waypoint robot with yellow wheels and a black octagonal PCB on a dark workbench" />
               </div>
             </section>
 
@@ -813,6 +847,8 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
         const total = Math.max(hero.offsetHeight - getHeroViewportHeight(), 1);
         const heroScroll = Math.max(0, Math.min(total, -rect.top));
         targetProgress = heroScroll / total;
+        // Allow overscroll at the top of the page, but not below the footer.
+        root.style.overscrollBehaviorY = targetProgress > 0.5 ? 'none' : '';
         targetTextParallax = -window.scrollY * 0.12;
         targetArtParallax =
           targetProgress * HERO_OFFSET_DISTANCE + (total - heroScroll) * HERO_ART_PARALLAX_RATE;
