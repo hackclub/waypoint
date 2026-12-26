@@ -441,19 +441,28 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
         color: var(--ink);
       }
 
+      /* Room for the fixed navigation when the scroll cue lands here. */
+      .steps-section {
+        padding-top: 5.5rem;
+      }
+
       .steps {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 2rem;
         /* Break out of the text column so the illustrations can be large. */
         width: min(1200px, calc(100vw - 4rem));
-        margin: 2.25rem 0 0 50%;
+        margin: 0 0 0 50%;
         padding: 0;
         list-style: none;
         transform: translateX(-50%);
       }
 
+      /* Bottom-aligned so the pictures line up when a heading wraps. */
       .step {
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
         min-width: 0;
       }
 
@@ -472,7 +481,7 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
       }
 
       .step-title {
-        margin: 1.6rem 0 0;
+        margin: 0 0 1rem;
         font-size: 0.85rem;
         font-weight: 400;
         line-height: 1.9;
@@ -734,31 +743,29 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
           <div class="content-inner">
             <div class="divider" id="steps-route"></div>
 
-            <a class="scroll-cue" href="#steps-title" aria-label="Scroll to the robot build steps">
+            <a class="scroll-cue" href="#steps" aria-label="Scroll to the robot build steps">
               <img src="/images/waypoint/scroll-arrows.svg" alt="" />
             </a>
 
-            <section class="section" aria-labelledby="steps-title" tabindex="-1">
-              <h2 id="steps-title" class="section-title pixel-font" tabindex="-1">Create a ROS2 robot</h2>
-
+            <section class="section steps-section" id="steps" aria-label="Create a ROS2 robot" tabindex="-1">
               <ol class="steps">
                 <li class="step">
+                  <h2 class="step-title pixel-font"><span class="step-number">1.</span> Design the control PCB</h2>
                   <div class="step-art">
                     <Image src={stepPcb} format="webp" widths={[400, stepPcb.width]} sizes="(max-width: 720px) 92vw, 380px" alt="Custom robot control PCB layout with red and blue traces" />
                   </div>
-                  <h3 class="step-title pixel-font"><span class="step-number">1.</span> Design the control PCB</h3>
                 </li>
                 <li class="step">
+                  <h2 class="step-title pixel-font"><span class="step-number">2.</span> Design the chassis</h2>
                   <div class="step-art">
                     <Image src={stepChassis} format="webp" widths={[400, stepChassis.width]} sizes="(max-width: 720px) 92vw, 380px" alt="CAD cutaway of a grey and orange robot chassis" />
                   </div>
-                  <h3 class="step-title pixel-font"><span class="step-number">2.</span> Design the chassis</h3>
                 </li>
                 <li class="step">
+                  <h2 class="step-title pixel-font"><span class="step-number">3.</span> Write the code</h2>
                   <div class="step-art">
                     <Image src={stepCode} format="webp" widths={[400, stepCode.width]} sizes="(max-width: 720px) 92vw, 380px" alt="Python code for a ROS2 launch file" />
                   </div>
-                  <h3 class="step-title pixel-font"><span class="step-number">3.</span> Build the starter ROS2 package</h3>
                 </li>
               </ol>
 
