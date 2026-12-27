@@ -7,7 +7,7 @@ import { buildMessage, normalizeMrkdwn, readSendTime } from '../lib/rosie-messag
 import { appSecret, startHarness } from './support/harness.mjs';
 
 let app;
-before(async () => { app = await startHarness(); });
+before(async () => { app = await startHarness({ vars: { SLACK_ANNOUNCEMENTS_CHANNEL_ID: 'CNEWS' } }); });
 after(async () => { await app?.stop(); });
 beforeEach(() => {
   for (const rows of Object.values(app.tables)) rows.clear();
@@ -98,7 +98,7 @@ test('the preview is escaped and survives malformed blocks', async () => {
   assert.match(await preview({ blocksJson: '[{"type":"actions"}]' }), /cannot draw/);
 });
 
-const command = async (channel_id, channel_name) => (await app.slackPost('/slack/commands', new URLSearchParams({ channel_id, channel_name, user_id: 'UNEW', trigger_id: 't' }).toString())).text();
+const command = async (channel_id, channel_name, user_id = 'UNEW', trigger_id = 't') => (await app.slackPost('/slack/commands', new URLSearchParams({ channel_id, channel_name, user_id, trigger_id }).toString())).text();
 test('/waypoint works in the community and BTS channels only', async () => {
   assert.equal(await command('C1', 'waypoint'), '');
   assert.equal(await command('CBTS', 'waypoint-bts-bts'), '');
@@ -106,6 +106,24 @@ test('/waypoint works in the community and BTS channels only', async () => {
   app.slackReplies['conversations.info'] = ({ channel }) => ({ channel: { name: channel === 'CBTS' ? 'waypoint-bts-bts' : 'secret' } });
   assert.equal(await command('CBTS', 'privategroup'), '');
   assert.match(await command('COTHER', 'privategroup'), /only works/);
+});
+
+test('/waypoint adds whoever runs it to both Waypoint channels', async () => {
+  // Earlier tests may still have background work, so match on this test's users.
+  const eventually = async (ready) => { for (let tries = 0; tries < 50 && !ready(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50)); };
+  const invites = (user) => calls('conversations.invite').filter((call) => call.body.users === user).map((call) => call.body.channel).sort();
+  const opened = () => calls('views.open').filter((call) => call.body.trigger_id === 'joining').length;
+  // One refused invite must not stop the other, or the menu.
+  app.slackReplies['conversations.invite'] = ({ channel }) => channel === 'C1' ? { ok: false, error: 'not_in_channel' } : {};
+  assert.equal(await command('CBTS', 'waypoint-bts-bts', 'UJOIN', 'joining'), '');
+  await eventually(() => invites('UJOIN').length === 2 && opened());
+  assert.deepEqual(invites('UJOIN'), ['C1', 'CNEWS']);
+  assert.equal(opened(), 1);
+
+  // Running it in the wrong channel still adds them.
+  assert.match(await command('COTHER', 'waypoint-other', 'UELSEWHERE'), /only works/);
+  await eventually(() => invites('UELSEWHERE').length === 2);
+  assert.deepEqual(invites('UELSEWHERE'), ['C1', 'CNEWS']);
 });
 
 test('a menu button gives a newcomer a record to continue setup with', async () => {

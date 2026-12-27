@@ -14,10 +14,21 @@ import { messagePreview, messagesPage } from './lib/messages-html.mjs';
 import { buildMessage, cancelScheduled, deliver, deliveryError, readSendTime, rosieChannels, scheduledMessages } from './lib/rosie-messages.mjs';
 import { emoji } from './lib/emoji.mjs';
 import { actAs, actingAdmin, currentView, findActingSession, pressedAction, readInputs, showView, startActingSession } from './lib/impersonation.mjs';
-import { accountModal, appHomeBlocks, button, categoryStartModal, emojiImages, escapeMrkdwn, isWaypointChannel, lapseAttachmentModal, linkAction, loadingModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, searchEmoji, selected, sessionStartedModal, settingsModal, slack, slackGet, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, value, waypointDashboard, workHistoryModal, workspaceEmoji } from './lib/slack.mjs';
+import { accountModal, appHomeBlocks, button, categoryStartModal, emojiImages, escapeMrkdwn, isWaypointChannel, lapseAttachmentModal, linkAction, loadingModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, searchEmoji, selected, sessionStartedModal, settingsModal, slack, slackGet, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, updateView, value, waypointDashboard, workHistoryModal, workspaceEmoji } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
 import { getParticipantState } from './lib/participant-state.mjs';
+import { installSafeLogging } from './lib/safe-log.mjs';
+
+installSafeLogging();
+
+// Slack gets its answer before the real work happens. Track that work so a
+// deployment can finish it instead of dropping half-saved builds.
+const pendingWork = new Set();
+function background(work) {
+  const tracked = Promise.resolve(work).catch((error) => console.error('Background work failed', error)).finally(() => pendingWork.delete(tracked));
+  pendingWork.add(tracked);
+}
 
 const staticRoot = path.resolve(process.cwd(), 'website/dist');
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.xml': 'application/xml', '.json': 'application/json' };
@@ -56,6 +67,12 @@ async function lapsePickerData(user, { fresh = false } = {}) {
     throw error;
   }
 }
+// These hold one entry per participant, so drop expired ones as people leave.
+setInterval(() => {
+  for (const cache of [openParticipantViews, participantStateCache, lapsePickerCache]) {
+    for (const [key, entry] of cache) if (entry.expiresAt < Date.now()) cache.delete(key);
+  }
+}, 60_000).unref();
 function invalidateLapsePickerData(userId) { lapsePickerCache.delete(userId); }
 async function getCachedParticipantState(slackId, { fresh = false } = {}) {
   const cached = participantStateCache.get(slackId);
@@ -109,14 +126,6 @@ async function rawBody(request) {
 }
 
 function form(raw) { return Object.fromEntries(new URLSearchParams(raw)); }
-
-function participantErrorMessage(error) {
-  const message = String(error?.message || '');
-  if (message.includes('UNKNOWN_FIELD_NAME') && message.includes('"Goal"')) {
-    return 'Waypoint setup is missing its session Goal field, so ROSie cannot start a public build yet. The program team needs to finish the Airtable setup.';
-  }
-  return 'I could not save that just now. Your existing work is safe; try again.';
-}
 
 function viewErrors(body) {
   const callback = body.view?.callback_id;
@@ -185,7 +194,7 @@ async function oauthToken(provider, url, params) {
   if (!url) throw new Error(`${provider} OAuth token endpoint is not configured.`);
   let response;
   try {
-    response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params) });
+    response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params), signal: AbortSignal.timeout(15_000) });
   } catch (error) {
     throw new Error(`${provider} OAuth token request failed: ${error.message}`);
   }
@@ -219,8 +228,14 @@ function refuseMismatchedAccount(response, provider, reason) {
   return send(response, 403, connectedPage(`This ${provider} account could not be matched to the Slack account that opened the link, so nothing was connected. Run /waypoint in Slack and connect your own account. If it is your account, check that ${provider} is linked to your Hack Club Slack.`), { 'Content-Type': 'text/html; charset=utf-8' });
 }
 
+const connectionFailed = (response, provider) => (error) => {
+  console.error(`${provider} connection failed`, error);
+  if (response.headersSent) return response.destroy();
+  return send(response, 502, connectedPage(`${provider} could not connect just now. Return to Slack and try connecting it again.`), { 'Content-Type': 'text/html; charset=utf-8' });
+};
+
 async function providerProfile(provider, url, accessToken) {
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(15_000) });
   if (!response.ok) throw new Error(`${provider} profile request failed (${response.status})`);
   return response.json();
 }
@@ -274,41 +289,11 @@ async function refreshSurface(slackId, viewId = '') {
   const view = viewForState(state, slackId);
   const remembered = actingAdmin() ? null : openParticipantViews.get(slackId);
   const target = viewId || (remembered?.expiresAt > Date.now() ? remembered.viewId : '');
-  if (target) await slack('views.update', { view_id: target, view });
-  if (target) rememberParticipantView(slackId, target);
+  if (target) {
+    if (await updateView(target, view)) rememberParticipantView(slackId, target);
+    else openParticipantViews.delete(slackId);
+  }
   return { state, view };
-}
-
-async function command(payload) {
-  if (!isWaypointChannel(payload.channel_name)) {
-    return {
-      response_type: 'ephemeral',
-      text: 'ROSie only works in channels with “waypoint” in the channel name.',
-    };
-  }
-  if (!store.isConfigured()) return { response_type: 'ephemeral', text: 'Waypoint is still being configured. An administrator needs to connect Airtable before participant data can be saved.' };
-  try {
-    // Slack expects the command response within three seconds. A slow Airtable
-    // request must never turn a perfectly valid command into Slack's generic
-    // `invalid_command_response` error, so fall back to the universal controls.
-    const state = await Promise.race([
-      participant(payload.user_id),
-      new Promise((resolve) => setTimeout(() => resolve(null), 1_500)),
-    ]);
-    if (!state) return { response_type: 'ephemeral', text: 'Waypoint mission control', blocks: blocksFor(null, []), view: missionControlFor(null, [], payload.user_id) };
-    const { user, projects } = state;
-    if (field(user, 'Program Status').startsWith('Banned')) return { response_type: 'ephemeral', text: 'Your Waypoint access is paused because Hackatime marked this account red. Please contact the program team.' };
-    // Slash-command responses with Block Kit should retain a plain-text fallback.
-    // It also prevents Slack from treating an otherwise valid block response as
-    // malformed on clients that cannot render the blocks.
-    return { response_type: 'ephemeral', text: 'Waypoint mission control', blocks: blocksFor(user, projects), view: missionControlFor(user, projects, payload.user_id) };
-  } catch (error) {
-    console.error('Unable to open Waypoint command', error);
-    return {
-      response_type: 'ephemeral',
-      text: 'Waypoint is still being set up. The program team needs to finish its Airtable setup before participant data can be saved.',
-    };
-  }
 }
 
 async function sendEphemeral(channel, user, text, blocks = undefined) {
@@ -318,7 +303,21 @@ async function sendEphemeral(channel, user, text, blocks = undefined) {
 
 const inModal = (body) => body.view?.type === 'modal';
 
+// Slack's permission to open a menu lasts three seconds, which Airtable can
+// easily use up. Open a loading screen first; the next openModal call fills it.
+async function openPlaceholder(body) {
+  const opened = await slack(inModal(body) ? 'views.push' : 'views.open', { trigger_id: body.trigger_id, view: loadingModal() });
+  body.placeholder = { viewId: opened.view.id, filled: false };
+}
+
 async function openModal(body, view) {
+  if (body.placeholder && !body.placeholder.filled) {
+    const { viewId } = body.placeholder;
+    body.placeholder.filled = true;
+    rememberParticipantView(body.user?.id, viewId);
+    await updateView(viewId, view);
+    return { view: { id: viewId } };
+  }
   const opened = await slack(inModal(body) ? 'views.push' : 'views.open', { trigger_id: body.trigger_id, view });
   rememberParticipantView(body.user?.id, opened.view?.id);
   return opened;
@@ -327,11 +326,11 @@ async function openModal(body, view) {
 async function replaceModal(body, view) {
   if (!inModal(body)) return openModal(body, view);
   rememberParticipantView(body.user?.id, body.view.id);
-  return slack('views.update', { view_id: body.view.id, view });
+  return updateView(body.view.id, view);
 }
 
 async function showNotice(body, { title, text, buttons = [] }) {
-  if (inModal(body)) return openModal(body, noticeModal({ title, text, buttons }));
+  if (inModal(body) || body.placeholder) return openModal(body, noticeModal({ title, text, buttons }));
   return sendEphemeral(body.channel?.id, body.user.id, text, buttons.length ? [{ type: 'actions', elements: buttons }] : undefined);
 }
 
@@ -553,14 +552,16 @@ async function beginThreadCompletion(body, requestedSessionId) {
 async function openLapseAttachment(body, requestedSessionId) {
   const session = await store.getSession(requestedSessionId);
   const { user } = session ? await completionContext(session) : {};
-  if (!session || !user || field(user, 'Slack ID') !== body.user.id || !activeSessionStatus(session) || !isHardware(field(session, 'Focus'))) return;
+  if (!session || !user || field(user, 'Slack ID') !== body.user.id || !activeSessionStatus(session) || !isHardware(field(session, 'Focus'))) {
+    return showNotice(body, { title: 'Recording not needed', text: 'only the owner of an open PCB or chassis build can attach a recording here.' });
+  }
   const opened = await openModal(body, loadingModal({ emoji: ':rosie-think:', text: "lemme find your Lapse recordings..." }));
   try {
     const { timelapses, claimed } = await lapsePickerData(user, { fresh: true });
     const available = timelapses.filter((item) => store.canAttachLapseTimelapse(item) && !claimed.has(String(item.id)));
-    await slack('views.update', { view_id: opened.view.id, view: lapseAttachmentModal({ session, lapseTimelapses: available }) });
+    await updateView(opened.view.id, lapseAttachmentModal({ session, lapseTimelapses: available }));
   } catch (error) {
-    await slack('views.update', { view_id: opened.view.id, view: noticeModal({ title: 'Lapse is unavailable', text: 'I could not load your recordings just now. Reconnect Lapse in Settings if this keeps happening.' }) });
+    await updateView(opened.view.id, noticeModal({ title: 'Lapse is unavailable', text: 'I could not load your recordings just now. Reconnect Lapse in Settings if this keeps happening.' }));
   }
 }
 
@@ -593,9 +594,9 @@ async function openConnectLink(body, kind) {
   return sendEphemeral(body.channel?.id, body.user.id, `Open this secure link to connect ${name}:`, [{ type: 'section', text: { type: 'mrkdwn', text: `Connect ${name} to Waypoint.` }, accessory: { type: 'button', text: { type: 'plain_text', text: 'Connect account' }, url, action_id: 'wp_open_connect' } }]);
 }
 
-async function workHistory(project) {
+async function workHistory(project, user) {
   if (!project) return [];
-  return (await store.sessionsForProject(project.id))
+  return (await store.sessionsForProject(project.id, user))
     .filter((session) => String(field(session, 'Session Status')).toLowerCase() === 'completed')
     .sort((a, b) => Date.parse(field(b, 'Finished At') || 0) - Date.parse(field(a, 'Finished At') || 0))
     .map((session) => ({ ...session, permalink: sessionPermalink(session) }));
@@ -609,9 +610,15 @@ function accountUrls(slackId) {
   };
 }
 
+// Buttons that lead to a new menu. Inside a menu the rest replace it in place,
+// which has no time limit.
+const opensMenu = /^wp_(?:open_start|build_|attach_lapse)/;
+const opensMenuFromPost = /^wp_(?:open_home|confirm_cancel|status|settings|open_submission|work_history|refresh_progress|create_project|begin_onboarding)$/;
+
 async function handleAction(body) {
   const action = body.actions?.[0];
   if (!action || !store.isConfigured()) return;
+  if (opensMenu.test(action.action_id) || (!inModal(body) && opensMenuFromPost.test(action.action_id))) await openPlaceholder(body);
   // Channel-name checks happen when the slash command creates this ephemeral
   // menu. Slack represents private channels inconsistently in interaction
   // payloads (sometimes as "privategroup"), so rechecking here rejects valid
@@ -651,6 +658,8 @@ async function handleAction(body) {
     const session = await store.getSession(action.value);
     if (!session || !(field(session, 'Participant', []) || []).includes(user?.id)) return showNotice(body, { title: 'That is not your session', text: "that's someone else's build session, frenn!" });
     if (String(field(session, 'Session Status')).toLowerCase() === 'publish failed') return showNotice(body, { title: 'Public post needs help', text: 'ROSie could not confirm whether Slack created this session post, so it will not make a possible duplicate. You can finish or cancel this saved session, or ask the program team to recover it.' });
+    // An old button must not post a build twice.
+    if (field(session, 'Slack Message TS')) return refreshSurface(body.user.id, inModal(body) ? body.view.id : '');
     try {
       await publishSession(session, user, project || await store.getProject(field(session, 'Project', [])[0]));
       return refreshSurface(body.user.id, inModal(body) ? body.view.id : '');
@@ -662,6 +671,8 @@ async function handleAction(body) {
   if (actionId === 'wp_confirm_cancel') {
     const session = await store.getSession(actionValue);
     if (!session || !(field(session, 'Participant', []) || []).includes(user?.id)) return showNotice(body, { title: 'That is not your session', text: "that's someone else's build session, frenn!" });
+    // An old button must not undo a finished build and its recorded time.
+    if (!store.openSessions([session]).length) return showNotice(body, { title: 'Build already closed', text: 'this build is already finished or cancelled, so nothing changed.' });
     const sessionProject = project || await store.getProject(field(session, 'Project', [])[0]);
     await store.cancelSession(session.id);
     if (field(session, 'Slack Channel ID') && field(session, 'Slack Message TS')) await slack('chat.update', { channel: field(session, 'Slack Channel ID'), ts: field(session, 'Slack Message TS'), text: 'Waypoint session cancelled', blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(sessionProject, 'Project Name'), focus: field(session, 'Focus'), goal: field(session, 'Goal'), sessionStatus: 'Cancelled', sessionId: session.id }) });
@@ -679,13 +690,13 @@ async function handleAction(body) {
     if (!project) return showNotice(body, { title: 'Name your robot first', text: 'Give your robot a name before linking code projects.' });
     await replaceModal(body, loadingModal({ emoji: ':dozer-matrix:', text: "checking how much code you've been writing..." }));
     const detected = await store.hackatimeProjectsForUser(user);
-    console.info('Hackatime project discovery completed', { slackId: body.user.id, projectCount: detected.length });
-    return slack('views.update', { view_id: body.view.id, view: trackingModal(project, { empty: detected.length === 0, detected }) });
+    console.info('Hackatime project discovery completed', { projectCount: detected.length });
+    return updateView(body.view.id, trackingModal(project, { empty: detected.length === 0, detected }));
   }
   // Retired participant milestone and scrap controls intentionally do nothing.
   // Existing records remain available to reviewers in the admin workspace.
   if (actionId === 'wp_milestones' || actionId === 'wp_my_scraps' || actionId === 'wp_scraps_page') return;
-  if (actionId === 'wp_work_history' || actionId === 'wp_history_page') return replaceModal(body, workHistoryModal(await workHistory(project), actionId === 'wp_history_page' ? Number(actionValue || 0) : 0));
+  if (actionId === 'wp_work_history' || actionId === 'wp_history_page') return replaceModal(body, workHistoryModal(await workHistory(project, user), actionId === 'wp_history_page' ? Number(actionValue || 0) : 0));
   if (actionId === 'wp_refresh_progress') {
     if (inModal(body)) await replaceModal(body, loadingModal({ emoji: ':dozer-matrix:', text: "checking how much code you've been writing..." }));
     const time = project ? await store.syncProjectTime(project, user).catch((error) => ({ error })) : {};
@@ -702,9 +713,9 @@ async function handleAction(body) {
           : time.reason === 'Hackatime is not connected.'
             ? 'Reconnect Hackatime in Settings to add firmware time here.'
         : '';
-    return replaceModal(body, progressModal(latest, { refreshed: !time.error && !hardware.error, warning, recent: await workHistory(latest.project), review: field(latest.project, 'Reviewer Feedback') || '' }));
+    return replaceModal(body, progressModal(latest, { refreshed: !time.error && !hardware.error, warning, recent: await workHistory(latest.project, latest.user), review: field(latest.project, 'Reviewer Feedback') || '' }));
   }
-  if (actionId === 'wp_status') return replaceModal(body, progressModal(participantState, { recent: await workHistory(project), review: field(project, 'Reviewer Feedback') || '' }));
+  if (actionId === 'wp_status') return replaceModal(body, progressModal(participantState, { recent: await workHistory(project, user), review: field(project, 'Reviewer Feedback') || '' }));
   if (actionId === 'wp_open_submission') return replaceModal(body, participantSubmissionModal(project, user, body.user.id));
   if (actionId === 'wp_account_menu') {
     const [operation, provider] = String(actionValue || '').split(':');
@@ -742,7 +753,7 @@ async function handleAction(body) {
       return replaceModal(body, projectModal());
     case 'wp_start': {
       if (!user || projects.length === 0) return showNotice(body, { title: 'Create your project', text: 'Create your robot project first so this session has somewhere to go.' });
-      if ((await store.openSessionsForUser(user.id)).length) return showNotice(body, { title: 'Finish your current session', text: 'you already have a build session open! finish it before starting another one.' });
+      if ((await store.openSessionsForUser(user)).length) return showNotice(body, { title: 'Finish your current session', text: 'you already have a build session open! finish it before starting another one.' });
       const project = projects[0];
       await store.startSession({ user, project, focus: action.value });
       const guide = action.value === 'pcb' ? '/guides/pcb-guide' : action.value === 'chassis' ? '/guides/chassis-guide' : '/guides/ros2-package-guide';
@@ -755,7 +766,7 @@ async function handleAction(body) {
       if (!user) return showNotice(body, { title: 'Connect Hack Club', text: 'Connect Hack Club first.' });
       const syncs = await Promise.all(projects.map((project) => store.syncProjectTime(project, user).catch((error) => ({ error: error.message }))));
       const lapseSyncs = await Promise.all(projects.map((project) => store.syncLapseEvidence(project, user).catch((error) => ({ error: error.message }))));
-      const updated = await store.projectsForUser(user.id);
+      const updated = await store.projectsForUser(user);
       const fulfillment = await Promise.all(updated.map((project) => store.fulfillmentForProject(project.id)));
       const summary = updated.map((project, index) => {
         const feedback = field(project, 'Reviewer Feedback') ? `\n  Reviewer: ${field(project, 'Reviewer Feedback')}` : '';
@@ -788,7 +799,7 @@ async function handleView(body) {
   const { user } = state;
   if (!user) return;
   if (state.stage === 'BLOCKED') {
-    if (body.view?.id && callback !== 'wp_attach_lapse' && callback !== 'wp_mission_control') await slack('views.update', { view_id: body.view.id, view: viewForState(state, body.user.id) });
+    if (body.view?.id && callback !== 'wp_attach_lapse' && callback !== 'wp_mission_control') await updateView(body.view.id, viewForState(state, body.user.id));
     return;
   }
   if (callback === 'wp_mission_control') {
@@ -872,7 +883,7 @@ async function handleView(body) {
     if (!project || !(field(project, 'Participant', []) || []).includes(user.id)) throw new Error('That robot is no longer available.');
     await store.updateProject(project.id, { name: value(body.view.state, 'name', 'value'), repoUrl: value(body.view.state, 'repo', 'value') });
     await publishHome(body.user.id);
-    await slack('views.update', { view_id: body.view.id, view: settingsModal(await getParticipantState(body.user.id), { connectUrls: accountUrls(body.user.id) }) });
+    await updateView(body.view.id, settingsModal(await getParticipantState(body.user.id), { connectUrls: accountUrls(body.user.id) }));
   }
   if (callback === 'wp_milestones') {
     throw new Error('Manual component milestones are no longer part of Waypoint. Use a build session or the official submission flow.');
@@ -889,7 +900,7 @@ async function handleView(body) {
     await store.syncProjectTime(await store.getProject(project.id), user).catch(() => undefined);
     await store.recordEvent({ type: 'hackatime_projects_updated', slackId: body.user.id, projectId: project.id, metadata: { count: chosen.length } });
     await publishHome(body.user.id);
-    await slack('views.update', { view_id: body.view.id, view: settingsModal(await getParticipantState(body.user.id), { connectUrls: accountUrls(body.user.id) }) });
+    await updateView(body.view.id, settingsModal(await getParticipantState(body.user.id), { connectUrls: accountUrls(body.user.id) }));
   }
 }
 
@@ -1054,7 +1065,7 @@ async function handleAuthCallback(request, url, response) {
     token = await oauthToken('Hack Club Auth', config.auth.tokenUrl, { grant_type: 'authorization_code', code: url.searchParams.get('code'), redirect_uri: absolute('/auth/callback'), client_id: config.auth.clientId, client_secret: config.auth.clientSecret });
   } catch (error) {
     console.error('Hack Club Auth callback token exchange failed', { reason: error.message });
-    return send(response, 502, connectedPage('Hack Club Auth could not connect just now. Return to Slack and try connecting it again.'));
+    return send(response, 502, connectedPage('Hack Club Auth could not connect just now. Return to Slack and try connecting it again.'), { 'Content-Type': 'text/html; charset=utf-8' });
   }
   const account = await providerProfile('Hack Club Auth', config.auth.userInfoUrl, token.access_token);
   const profile = identity(account);
@@ -1134,7 +1145,7 @@ async function handleLapseCallback(url, response) {
   const matches = account.slackId ? account.slackId === state.slackId : Boolean(hackatimeId) && String(account.hackatimeId || '') === hackatimeId;
   if (!matches) return refuseMismatchedAccount(response, 'Lapse', account.slackId ? 'Different Slack member.' : 'No Slack ID and no matching Hackatime account.');
   const updated = await store.upsertUserFromSlack({ slackId: state.slackId, lapseToken: token.access_token });
-  await store.updateOnboarding(updated.id, (await store.projectsForUser(updated.id)).length ? 'COMPLETE' : 'NEEDS_PROJECT');
+  await store.updateOnboarding(updated.id, (await store.projectsForUser(updated)).length ? 'COMPLETE' : 'NEEDS_PROJECT');
   await store.recordEvent({ type: 'lapse_connected', slackId: state.slackId });
   await publishHome(state.slackId).catch((error) => console.error('Unable to refresh Slack home after Lapse', error));
   await refreshSurface(state.slackId).catch((error) => console.error('Unable to refresh open Waypoint view after Lapse', error));
@@ -1224,6 +1235,15 @@ async function handleMessageCancel(request, response, admin) {
   return send(response, 302, '', { Location: messagesDone('cancelled') });
 }
 
+// Running /waypoint anywhere adds that person to the community and announcements
+// channels. Each invite stands alone and a failure never blocks the menu.
+async function joinWaypointChannels(slackId) {
+  const channels = new Set([config.slack.communityChannelId, config.slack.announcementsChannelId].filter(Boolean));
+  await Promise.all([...channels].map((channel) => slack('conversations.invite', { channel, users: slackId }).catch((error) => {
+    if (error.slackError !== 'already_in_channel') console.error(`Unable to add a participant to Waypoint channel ${channel}`, error.message);
+  })));
+}
+
 // Slack hides a private channel's name in slash commands, so ask for it.
 async function commandAllowedIn({ id, name }) {
   if (isWaypointChannel({ id, name })) return true;
@@ -1264,10 +1284,10 @@ async function handler(request, response) {
     // their promise directly lets a rejected callback escape Node's HTTP handler
     // and can terminate the process (for example when a downstream integration is
     // temporarily misconfigured).
-    if (request.method === 'GET' && url.pathname === '/auth/callback') return await handleAuthCallback(request, url, response);
-    if (request.method === 'GET' && url.pathname === '/hackatime/callback') return await handleHackatimeCallback(url, response);
+    if (request.method === 'GET' && url.pathname === '/auth/callback') return await handleAuthCallback(request, url, response).catch(connectionFailed(response, 'Hack Club Auth'));
+    if (request.method === 'GET' && url.pathname === '/hackatime/callback') return await handleHackatimeCallback(url, response).catch(connectionFailed(response, 'Hackatime'));
     if (request.method === 'GET' && url.pathname === '/lapse/connect') return await handleLapseConnect(url, response);
-    if (request.method === 'GET' && url.pathname === '/lapse/callback') return await handleLapseCallback(url, response);
+    if (request.method === 'GET' && url.pathname === '/lapse/callback') return await handleLapseCallback(url, response).catch(connectionFailed(response, 'Lapse'));
     if (request.method === 'GET' && url.pathname === '/admin') {
       const admin = adminUser(request);
       if (!admin) return send(response, 302, '', { Location: '/auth/login' });
@@ -1386,16 +1406,30 @@ async function handler(request, response) {
       if (url.pathname === '/slack/commands') {
         console.info('Accepted Slack slash command');
         const payload = form(raw);
-        if (!await commandAllowedIn({ id: payload.channel_id, name: payload.channel_name })) return json(response, 200, { response_type: 'ephemeral', text: 'ROSie only works in an allowed Waypoint channel.' });
-        if (!store.isConfigured()) return json(response, 200, { response_type: 'ephemeral', text: 'Waypoint is still being configured. An administrator needs to connect Airtable first.' });
+        if (!await commandAllowedIn({ id: payload.channel_id, name: payload.channel_name })) {
+          background(joinWaypointChannels(payload.user_id));
+          return json(response, 200, { response_type: 'ephemeral', text: 'ROSie only works in an allowed Waypoint channel.' });
+        }
+        if (!store.isConfigured()) {
+          background(joinWaypointChannels(payload.user_id));
+          return json(response, 200, { response_type: 'ephemeral', text: 'Waypoint is still being configured. An administrator needs to connect Airtable first.' });
+        }
         send(response, 200);
-        void store.ensureOnboardingUser({ slackId: payload.user_id, name: payload.user_name || '' })
-          .then(() => slack('views.open', { trigger_id: payload.trigger_id, view: loadingModal() }))
+        const onboarding = store.ensureOnboardingUser({ slackId: payload.user_id, name: payload.user_name || '' });
+        // Joining #waypoint triggers the welcome event, which also ensures a user
+        // record, so wait for this one to avoid creating a duplicate.
+        const join = () => joinWaypointChannels(payload.user_id);
+        background(onboarding.then(join, join));
+        // Open the menu before waiting on Airtable: Slack's trigger expires quickly.
+        background(slack('views.open', { trigger_id: payload.trigger_id, view: loadingModal() })
           .then(async (opened) => {
-            try { await refreshSurface(payload.user_id, opened.view.id); }
-            catch (error) { console.error('Unable to load Waypoint', error); await slack('views.update', { view_id: opened.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'i could not load your Waypoint data right now. please try `/waypoint` again in a moment.' }) }); }
+            try { await onboarding; await refreshSurface(payload.user_id, opened.view.id); }
+            catch (error) { console.error('Unable to load Waypoint', error); await updateView(opened.view.id, noticeModal({ title: 'ROSie got stuck', text: 'i could not load your Waypoint data right now. please try `/waypoint` again in a moment.' })); }
           })
-          .catch((error) => sendEphemeral(payload.channel_id, payload.user_id, 'ROSie could not open Your Waypoint. Please try `/waypoint` again.').catch(() => console.error('Unable to deliver Slack fallback', error)));
+          .catch((error) => {
+            console.error('Unable to open Waypoint', error);
+            return sendEphemeral(payload.channel_id, payload.user_id, 'ROSie could not open Your Waypoint. Please try `/waypoint` again.');
+          }));
         return;
       }
       if (url.pathname === '/slack/interactions') {
@@ -1411,13 +1445,12 @@ async function handler(request, response) {
         }
         if (body.type === 'view_submission') {
           if (body.view?.submit?.text === 'Back') {
-            try {
-              const state = await getParticipantState(body.user.id);
-              return json(response, 200, { response_action: 'update', view: viewForState(state, body.user.id) });
-            } catch (error) {
+            json(response, 200, { response_action: 'update', view: loadingModal() });
+            background(refreshSurface(body.user.id, body.view.id).catch((error) => {
               console.error('Unable to return to Your Waypoint', error);
-              return json(response, 200, { response_action: 'clear' });
-            }
+              return updateView(body.view.id, noticeModal({ title: 'ROSie got stuck', text: 'i could not load your Waypoint data right now. please try `/waypoint` again in a moment.' }));
+            }));
+            return;
           }
           const errors = viewErrors(body);
           if (Object.keys(errors).length) return json(response, 200, { response_action: 'errors', errors });
@@ -1429,7 +1462,7 @@ async function handler(request, response) {
             ? loadingModal({ emoji: ':rosie-think:', text: "lemme attach that Lapse recording..." })
             : loadingModal({ emoji: ':waypoint-spin:', text: "saving what you've made..." });
           json(response, 200, attachingLapse || startingSession || finishingFromModal ? { response_action: 'clear' } : processing ? { response_action: 'update', view: loading } : {});
-          void handleView(body).catch(async (error) => {
+          background(handleView(body).catch(async (error) => {
             console.error('Waypoint view submission failed', error);
             if (!body.view?.id) return;
             if (attachingLapse) {
@@ -1443,23 +1476,29 @@ async function handler(request, response) {
               return;
             }
             if (startingSession) return;
-            await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'I could not save that just now. Your existing work is safe; try again.' }) }).catch(console.error);
-          });
+            await updateView(body.view.id, noticeModal({ title: 'ROSie got stuck', text: 'I could not save that just now. Your existing work is safe; try again.' })).catch(console.error);
+          }));
           return;
         }
         json(response, 200, {});
-        if (body.type === 'block_actions') void handleAction(body).catch(async (error) => {
+        if (body.type === 'block_actions') background(handleAction(body).catch(async (error) => {
           console.error('Waypoint action failed', error);
-          if (body.view?.type === 'modal') await slack('views.update', { view_id: body.view.id, view: noticeModal({ title: 'ROSie got stuck', text: 'I could not do that just now. Please try again, or open Your Waypoint to recover.' }) }).catch(console.error);
-        });
+          const viewId = body.placeholder?.viewId || (inModal(body) && body.view.id);
+          if (viewId) await updateView(viewId, noticeModal({ title: 'ROSie got stuck', text: 'I could not do that just now. Please try again, or open Your Waypoint to recover.' }));
+        }));
         return;
       }
       const body = JSON.parse(raw);
       if (body.type === 'url_verification') return json(response, 200, { challenge: body.challenge });
       json(response, 200, {});
-      if (body.event?.type === 'app_home_opened') void publishHome(body.event.user).catch(console.error);
-      if (body.event?.type === 'message' && ['channel', 'group'].includes(body.event?.channel_type)) void handleThreadMessage(body.event).catch((error) => console.error('Waypoint completion thread message failed', error));
-      if (body.event?.type === 'member_joined_channel') void sendWaypointWelcome(body.event).catch((error) => console.error('Waypoint channel welcome failed', { slackId: body.event?.user, error: error.message }));
+      const event = body.event;
+      if (event?.type === 'app_home_opened' && event.tab !== 'messages') background(publishHome(event.user).catch((error) => console.error('Unable to refresh App Home', error)));
+      // ROSie starts every build thread, so replies under anyone else's message
+      // need no lookup and are never inspected.
+      const bot = body.authorizations?.find((item) => item.is_bot)?.user_id;
+      const elsewhere = bot && event?.parent_user_id && event.parent_user_id !== bot;
+      if (event?.type === 'message' && ['channel', 'group'].includes(event.channel_type) && !elsewhere) background(handleThreadMessage(event).catch((error) => console.error('Waypoint completion thread message failed', error)));
+      if (event?.type === 'member_joined_channel') background(sendWaypointWelcome(event).catch((error) => console.error('Waypoint channel welcome failed', error)));
       return;
     }
     if (request.method === 'POST' && url.pathname === '/webhooks/fillout') {
@@ -1478,4 +1517,29 @@ async function handler(request, response) {
   }
 }
 
-http.createServer(handler).listen(config.port, () => console.log(`Waypoint listening on ${config.port}`));
+const server = http.createServer(handler);
+// Keep idle connections open longer than the proxy does. Closing first makes the
+// proxy send a request down a dead connection, which people see as a random 502.
+server.keepAliveTimeout = 75_000;
+server.headersTimeout = 80_000;
+server.listen(config.port, () => console.log(`Waypoint listening on ${config.port}`));
+
+process.on('unhandledRejection', (error) => console.error('Unhandled rejection', error));
+
+// On a deployment, stop taking requests but finish what people already started.
+let stopping = false;
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  console.log('Waypoint is stopping');
+  setTimeout(() => process.exit(0), 25_000).unref();
+  const closed = new Promise((resolve) => { server.close(resolve); });
+  // The proxy keeps finished connections open for reuse; keep closing them.
+  setInterval(() => server.closeIdleConnections(), 250).unref();
+  server.closeIdleConnections();
+  await closed;
+  while (pendingWork.size) await Promise.all(pendingWork);
+  process.exit(0);
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

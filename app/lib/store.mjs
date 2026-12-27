@@ -6,6 +6,7 @@ import { actingAdmin } from './impersonation.mjs';
 const table = (name) => config.airtable.tables[name];
 const now = () => new Date().toISOString();
 const participantLocks = new Map();
+const providerTimeoutMs = 30_000;
 
 export async function withParticipantLock(slackId, work) {
   const previous = participantLocks.get(slackId) || Promise.resolve();
@@ -40,7 +41,17 @@ export async function getUserBySlack(slackId) {
 // This deliberately stores only the Slack identity needed to resume
 // onboarding. It means the operations funnel includes people who opened
 // ROSie but have not authenticated yet.
-export async function ensureOnboardingUser({ slackId, name = '' }) {
+const pendingOnboarding = new Map();
+export function ensureOnboardingUser({ slackId, name = '' }) {
+  // The command and the channel welcome can both meet someone new at once. Share
+  // the work so they cannot create two records for the same person.
+  if (!pendingOnboarding.has(slackId)) {
+    pendingOnboarding.set(slackId, findOrCreateOnboardingUser({ slackId, name }).finally(() => pendingOnboarding.delete(slackId)));
+  }
+  return pendingOnboarding.get(slackId);
+}
+
+async function findOrCreateOnboardingUser({ slackId, name }) {
   const existing = await getUserBySlack(slackId);
   if (existing) return existing;
   return createRecord(table('users'), {
@@ -104,7 +115,7 @@ export async function disconnectProvider(userId, provider) {
 }
 
 export async function createProject({ user, name, repoUrl, hackatimeProjects }) {
-  const existing = await projectsForUser(user.id);
+  const existing = await projectsForUser(user);
   if (existing.length) return existing[0];
   return createRecord(table('projects'), {
     'Project Name': name,
@@ -119,9 +130,29 @@ export async function createProject({ user, name, repoUrl, hackatimeProjects }) 
   });
 }
 
-export async function projectsForUser(userId) {
-  const records = await listRecords(table('projects'), { maxRecords: 10_000 });
-  return records.filter((project) => (field(project, 'Participant', []) || []).includes(userId));
+// Formulas see a linked record as its table's primary field, which is Slack ID in
+// the documented schema. That lets Airtable find one person's rows instead of
+// sending every row for every click. A base with another primary field would find
+// nothing, so an empty answer counts only after a search has worked once; until
+// then, read the table and match on record IDs.
+let participantSearchWorks = false;
+async function rowsForParticipant(name, user) {
+  const mine = (records) => records.filter((record) => (field(record, 'Participant', []) || []).includes(user.id));
+  const slackId = field(user, 'Slack ID');
+  if (slackId) {
+    const found = mine(await listRecords(table(name), { filter: `FIND(${JSON.stringify(String(slackId))},ARRAYJOIN({Participant}))`, maxRecords: 10_000 }));
+    if (found.length) participantSearchWorks = true;
+    if (participantSearchWorks) return found;
+  }
+  return mine(await listRecords(table(name), { maxRecords: 10_000 }));
+}
+
+export async function projectsForUser(user) {
+  return rowsForParticipant('projects', user);
+}
+
+export async function sessionsForUser(user) {
+  return rowsForParticipant('sessions', user);
 }
 
 export async function getProject(projectId) {
@@ -214,11 +245,26 @@ export async function hackatimeHeartbeatsForUser(user) {
   const url = new URL('https://hackatime.hackclub.com/api/v1/my/heartbeats');
   url.searchParams.set('start_time', '2000-01-01T00:00:00Z');
   url.searchParams.set('end_time', new Date().toISOString());
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  if (!response.ok) throw new Error(`Hackatime ${response.status}: ${(await response.text()).slice(0, 300)}`);
-  const body = await response.json();
-  if (!Array.isArray(body?.heartbeats)) throw new Error('Hackatime returned an unexpected heartbeat response.');
-  return body.heartbeats;
+  return withHeartbeatSlot(async () => {
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60_000) });
+    if (!response.ok) throw new Error(`Hackatime ${response.status}`);
+    const body = await response.json();
+    if (!Array.isArray(body?.heartbeats)) throw new Error('Hackatime returned an unexpected heartbeat response.');
+    return body.heartbeats;
+  });
+}
+
+// A long-time coder's full history is large. Loading only a few at once keeps
+// many people finishing builds together from exhausting the container's memory.
+const heartbeatQueue = [];
+let heartbeatSlots = 3;
+async function withHeartbeatSlot(work) {
+  if (heartbeatSlots > 0) heartbeatSlots -= 1;
+  else await new Promise((resolve) => { heartbeatQueue.push(resolve); });
+  try { return await work(); } finally {
+    const next = heartbeatQueue.shift();
+    if (next) next(); else heartbeatSlots += 1;
+  }
 }
 
 export function lapsePage(body) {
@@ -258,7 +304,7 @@ export function lapseEvidenceUrl(timelapse) {
 export async function hackatimeProjectsForUser(user) {
   const token = decryptSecret(config.appSecret, field(user, 'Hackatime Token'));
   if (!token) throw new Error('Hackatime is not connected.');
-  const response = await fetch('https://hackatime.hackclub.com/api/v1/authenticated/projects?include_archived=true', { headers: { Authorization: `Bearer ${token}` } });
+  const response = await fetch('https://hackatime.hackclub.com/api/v1/authenticated/projects?include_archived=true', { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(providerTimeoutMs) });
   if (!response.ok) throw new Error(`Hackatime ${response.status}`);
   return normalizeHackatimeProjects(await response.json());
 }
@@ -330,18 +376,22 @@ export async function getSession(sessionId) {
   return getRecord(table('sessions'), sessionId);
 }
 
-export async function openSessionsForUser(userId) {
-  const records = await listRecords(table('sessions'), { maxRecords: 10_000 });
-  return records.filter((session) => {
+export async function openSessionsForUser(user) {
+  return openSessions(await sessionsForUser(user));
+}
+
+export function openSessions(sessions) {
+  return sessions.filter((session) => {
     const status = String(field(session, 'Session Status')).toLowerCase();
     const legacyActive = !status && !field(session, 'Finished At') && !field(session, 'Cancelled At');
-    return (field(session, 'Participant', []) || []).includes(userId) && (legacyActive || ['publishing', 'active', 'publish failed'].includes(status));
+    return legacyActive || ['publishing', 'active', 'publish failed'].includes(status);
   });
 }
 
-export async function sessionsForProject(projectId) {
-  const records = await listRecords(table('sessions'), { maxRecords: 10_000 });
-  return records.filter((session) => (field(session, 'Project', []) || []).includes(projectId));
+export const inProject = (sessions, projectId) => sessions.filter((session) => (field(session, 'Project', []) || []).includes(projectId));
+
+export async function sessionsForProject(projectId, user) {
+  return inProject(await sessionsForUser(user), projectId);
 }
 
 // This exact Airtable lookup is the only database work done for a thread
@@ -354,16 +404,10 @@ export async function completionSessionForThread(channelId, threadTs) {
   return records[0] || null;
 }
 
-export async function lapseRecordingClaimed(timelapseId) {
-  if (!timelapseId) return false;
-  const sessions = await listRecords(table('sessions'), { maxRecords: 10_000 });
-  return sessions.some((session) => field(session, 'Lapse Timelapse ID') === timelapseId && String(field(session, 'Session Status')).toLowerCase() === 'completed');
-}
-
 // Suggestion requests can return a whole Lapse library. Fetch claims once
 // rather than making one Airtable request per candidate recording.
 export async function claimedLapseRecordingIds() {
-  const sessions = await listRecords(table('sessions'), { maxRecords: 10_000 });
+  const sessions = await listRecords(table('sessions'), { filter: "{Lapse Timelapse ID}!=''", fields: ['Session Status', 'Lapse Timelapse ID'], maxRecords: 10_000 });
   return new Set(sessions
     .filter((session) => String(field(session, 'Session Status')).toLowerCase() === 'completed')
     .map((session) => String(field(session, 'Lapse Timelapse ID') || ''))
@@ -380,8 +424,8 @@ export async function lapseTimelapsesForUser(user) {
     const url = new URL(`${config.lapse.apiUrl}/timelapse/myPublishedTimelapses`);
     url.searchParams.set('limit', '100');
     if (cursor) url.searchParams.set('cursor', cursor);
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    if (!response.ok) throw new Error(`Lapse ${response.status}: ${(await response.text()).slice(0, 300)}`);
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(providerTimeoutMs) });
+    if (!response.ok) throw new Error(`Lapse ${response.status}`);
     const page = lapsePage(await response.json());
     timelapses.push(...page.timelapses);
     cursor = page.nextCursor;
@@ -392,8 +436,8 @@ export async function lapseTimelapsesForUser(user) {
     .sort((a, b) => lapseCreatedAtMs(b.createdAt) - lapseCreatedAtMs(a.createdAt));
 }
 
-export async function hardwareTotals(projectId) {
-  const sessions = await sessionsForProject(projectId);
+export async function hardwareTotals(projectId, user) {
+  const sessions = await sessionsForProject(projectId, user);
   const totals = { pcbSeconds: 0, chassisSeconds: 0 };
   for (const session of sessions) {
     if (String(field(session, 'Session Status')).toLowerCase() !== 'completed') continue;
@@ -406,7 +450,7 @@ export async function hardwareTotals(projectId) {
 }
 
 export async function syncHardwareTracking(project, user) {
-  const { pcbSeconds, chassisSeconds } = await hardwareTotals(project.id);
+  const { pcbSeconds, chassisSeconds } = await hardwareTotals(project.id, user);
   // Callers often sync provider time immediately before this. Read the current
   // Airtable record so this pass cannot write a stale Hackatime total back over
   // the just-refreshed combined total.
@@ -452,7 +496,7 @@ export async function syncProjectTime(project, user) {
   // Trust is administrative metadata. A temporary failure to read it should
   // never make a participant's otherwise valid project-time refresh fail.
   try {
-    const me = await fetch('https://hackatime.hackclub.com/api/v1/authenticated/me', { headers: { Authorization: `Bearer ${token}` } });
+    const me = await fetch('https://hackatime.hackclub.com/api/v1/authenticated/me', { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(providerTimeoutMs) });
     if (!me.ok) throw new Error(`Hackatime ${me.status}`);
     const profile = await me.json();
     trust = profile.trust_factor?.trust_level || trust;
@@ -462,7 +506,7 @@ export async function syncProjectTime(project, user) {
   }
   // Hackatime is a full configured-project total, never a ROSie-session
   // subtotal. Hardware comes only from IDs attached to completed scraps.
-  const { pcbSeconds, chassisSeconds } = await hardwareTotals(project.id);
+  const { pcbSeconds, chassisSeconds } = await hardwareTotals(project.id, user);
   const trackedSeconds = hackatimeSeconds + pcbSeconds + chassisSeconds;
   const eligibleSeconds = trust === 'red' ? 0 : trackedSeconds;
   await updateRecord(table('projects'), project.id, {
@@ -485,7 +529,7 @@ export async function syncProjectTime(project, user) {
 }
 
 export async function syncLapseEvidence(project, user) {
-  const sessions = await sessionsForProject(project.id);
+  const sessions = await sessionsForProject(project.id, user);
   const completed = sessions.filter((session) => String(field(session, 'Session Status')).toLowerCase() === 'completed' && field(session, 'Lapse Timelapse ID'));
   const urls = [...new Set(completed.map((session) => field(session, 'Evidence URL')).filter(Boolean))];
   await updateRecord(table('projects'), project.id, {
@@ -497,15 +541,16 @@ export async function syncLapseEvidence(project, user) {
 }
 
 export async function listAdminOverview() {
-  const [users, projects, sessions, submissions, fulfillments, events] = await Promise.all([
+  const [users, projects, sessions, fulfillments, events] = await Promise.all([
     listRecords(table('users'), { maxRecords: 10_000 }),
     listRecords(table('projects'), { maxRecords: 10_000 }),
     listRecords(table('sessions'), { maxRecords: 10_000 }),
-    listRecords(table('submissions'), { maxRecords: 10_000 }),
     listRecords(table('fulfillments'), { maxRecords: 10_000 }),
-    listRecords(table('events'), { maxRecords: 10_000 }),
+    // The log grows with every click. The admin pages show recent activity, and
+    // Airtable keeps the full history.
+    listRecords(table('events'), { maxRecords: 500, sort: 'Occurred At' }),
   ]);
-  return { users, projects, sessions, submissions, fulfillments, events };
+  return { users, projects, sessions, fulfillments, events };
 }
 
 export async function reviewProject(projectId, { approvedSeconds, feedback, status, reviewerJustification }) {
@@ -528,13 +573,13 @@ export async function createFulfillment(projectId) {
 }
 
 export async function ensureFulfillment(projectId) {
-  const records = await listRecords(table('fulfillments'), { maxRecords: 100 });
+  const records = await listRecords(table('fulfillments'), { maxRecords: 10_000 });
   const existing = records.find((record) => (field(record, 'Project', []) || []).includes(projectId));
   return existing || createFulfillment(projectId);
 }
 
 export async function fulfillmentForProject(projectId) {
-  const records = await listRecords(table('fulfillments'), { maxRecords: 100 });
+  const records = await listRecords(table('fulfillments'), { maxRecords: 10_000 });
   return records.find((record) => (field(record, 'Project', []) || []).includes(projectId)) || null;
 }
 
@@ -600,10 +645,10 @@ export async function adminRefreshProject(projectId) {
 
 export async function reminderCandidates() {
   const [users, projects, sessions, events] = await Promise.all([
-    listRecords(table('users'), { maxRecords: 100 }),
-    listRecords(table('projects'), { maxRecords: 100 }),
-    listRecords(table('sessions'), { maxRecords: 100 }),
-    listRecords(table('events'), { maxRecords: 100 }),
+    listRecords(table('users'), { maxRecords: 10_000 }),
+    listRecords(table('projects'), { maxRecords: 10_000 }),
+    listRecords(table('sessions'), { maxRecords: 10_000 }),
+    listRecords(table('events'), { maxRecords: 100_000, fields: ['Slack ID', 'Occurred At'] }),
   ]);
   const cutoff = Date.now() - config.reminders.inactiveDays * 24 * 60 * 60 * 1000;
   const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000;

@@ -18,6 +18,10 @@ export async function startHarness(env = {}) {
   // Slack method -> extra response fields, or a function of the request body.
   const slackReplies = {};
   const airtablePaths = [];
+  // Refusals Airtable gives before it starts answering normally again.
+  const airtableRefusals = [];
+  // How Airtable formulas see a linked participant: its table's primary field.
+  const airtable = { primaryField: 'Slack ID' };
   // OAuth code -> the profile each provider returns for that account.
   const accounts = {};
   let nextId = 1;
@@ -33,6 +37,8 @@ export async function startHarness(env = {}) {
     const token = String(request.headers.authorization || '').replace('Bearer ', '');
     if (host === 'api.airtable.com') {
       airtablePaths.push(`${request.method} /${path}`);
+      const refusal = airtableRefusals.shift();
+      if (refusal) { response.writeHead(refusal.status, { 'Content-Type': 'application/json', ...refusal.headers }); return response.end(JSON.stringify(refusal.body || {})); }
       const [, , name, id] = rest.map(decodeURIComponent);
       const rows = table(name);
       if (request.method === 'POST') { const row = { id: `recNew${nextId++}`, fields: JSON.parse(raw).fields }; rows.set(row.id, row); return json(response, row); }
@@ -42,14 +48,19 @@ export async function startHarness(env = {}) {
         if (request.method === 'PATCH') Object.assign(row.fields, JSON.parse(raw).fields);
         return json(response, row);
       }
-      const wanted = [...(url.searchParams.get('filterByFormula') || '').matchAll(/\{([^}]+)\}=("(?:[^"\\]|\\.)*")/g)].map(([, key, value]) => [key, JSON.parse(value)]);
-      return json(response, { records: [...rows.values()].filter((row) => wanted.every(([key, value]) => String(row.fields[key] ?? '') === value)) });
+      const formula = url.searchParams.get('filterByFormula') || '';
+      const person = formula.match(/^FIND\(("[^"]*"),ARRAYJOIN\(\{Participant\}\)\)$/)?.[1];
+      const linkedTo = (row) => !person || (row.fields.Participant || []).some((userId) => String(table('Waypoint Users').get(userId)?.fields[airtable.primaryField] ?? '').includes(JSON.parse(person)));
+      const wanted = [...formula.matchAll(/\{([^}]+)\}=("(?:[^"\\]|\\.)*")/g)].map(([, key, value]) => [key, JSON.parse(value)]);
+      return json(response, { records: [...rows.values()].filter((row) => linkedTo(row) && wanted.every(([key, value]) => String(row.fields[key] ?? '') === value)) });
     }
     if (host === 'slack.com') {
       const call = { method: rest.at(-1), body: raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams) };
       slackCalls.push(call);
-      const reply = slackReplies[call.method];
-      return json(response, { ok: true, ts: `${Date.now() / 1000}`, channel: 'C1', view: { id: 'V1' }, messages: [], ...(typeof reply === 'function' ? reply(call.body) : reply) });
+      const configured = slackReplies[call.method];
+      const { status = 200, headers = {}, ...reply } = (typeof configured === 'function' ? configured(call.body) : configured) || {};
+      for (const [name, value] of Object.entries(headers)) response.setHeader(name, value);
+      return json(response, { ok: true, ts: `${Date.now() / 1000}`, channel: 'C1', view: { id: 'V1' }, messages: [], ...reply }, status);
     }
     if (path.endsWith('token')) return json(response, { access_token: new URLSearchParams(raw).get('code') });
     const account = accounts[token] || {};
@@ -75,7 +86,7 @@ export async function startHarness(env = {}) {
       MOCK_UPSTREAM: `http://127.0.0.1:${mock.address().port}`, PORT: String(port), PUBLIC_URL: base,
       WAYPOINT_APP_SECRET: appSecret, WAYPOINT_ADMIN_EMAILS: 'admin@example.com', WAYPOINT_PROGRAM_START: '2027-01-01', WAYPOINT_PROGRAM_END: '2027-12-31',
       SLACK_SIGNING_SECRET: signingSecret, SLACK_BOT_TOKEN: 'xoxb-test', SLACK_COMMUNITY_CHANNEL_ID: 'C1',
-      AIRTABLE_TOKEN: 'test', AIRTABLE_BASE_ID: 'appTest',
+      AIRTABLE_TOKEN: 'test', AIRTABLE_BASE_ID: 'appTest', AIRTABLE_REQUESTS_PER_SECOND: '1000',
       HACK_CLUB_AUTH_CLIENT_ID: 'id', HACK_CLUB_AUTH_CLIENT_SECRET: 'secret',
       HACK_CLUB_AUTHORIZATION_URL: 'https://auth.test/oauth/authorize', HACK_CLUB_TOKEN_URL: 'https://auth.test/oauth/token', HACK_CLUB_USERINFO_URL: 'https://auth.test/oauth/userinfo',
       HACKATIME_CLIENT_ID: 'id', HACKATIME_CLIENT_SECRET: 'secret', LAPSE_CLIENT_ID: 'id', LAPSE_CLIENT_SECRET: 'secret', LAPSE_API_URL: 'https://lapse.test/api',
@@ -96,5 +107,5 @@ export async function startHarness(env = {}) {
   const slackPost = (path, body, { secret = signingSecret, timestamp = Math.floor(Date.now() / 1000) } = {}) => fetch(`${base}${path}`, { method: 'POST', headers: { 'x-slack-request-timestamp': String(timestamp), 'x-slack-signature': `v0=${hmac(secret, `v0:${timestamp}:${body}`)}` }, body });
   const interact = async (payload) => { const response = await slackPost('/slack/interactions', new URLSearchParams({ payload: JSON.stringify(payload) }).toString()); await new Promise((resolve) => setTimeout(resolve, 250)); return response; };
   const stop = async () => { if (server.exitCode === null && server.signalCode === null) { const exited = once(server, 'exit'); server.kill(); await exited; } mock.close(); mock.closeAllConnections(); };
-  return { base, server, tables, table, seed, accounts, slackCalls, slackReplies, airtablePaths, rawRequest, alive, slackPost, interact, stop, log: () => output };
+  return { base, server, tables, table, seed, accounts, slackCalls, slackReplies, airtablePaths, airtableRefusals, airtable, rawRequest, alive, slackPost, interact, stop, log: () => output };
 }

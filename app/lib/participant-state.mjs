@@ -52,11 +52,12 @@ export function participantStage({ user, project, activeSession }) {
 export async function getParticipantState(slackId) {
   const user = await store.getUserBySlack(slackId);
   if (!user) return { stage: 'NEW', user: null, project: null, activeSession: null };
-  const projects = await store.projectsForUser(user.id);
+  const projects = await store.projectsForUser(user);
   const project = projects[0] || null;
-  const activeSessions = await store.openSessionsForUser(user.id);
+  const sessions = await store.sessionsForUser(user);
+  const activeSessions = store.openSessions(sessions);
   const activeSession = activeSessions.sort((a, b) => Date.parse(field(b, 'Started At')) - Date.parse(field(a, 'Started At')))[0] || null;
-  const stageProgression = project ? stageProgress(project, await store.sessionsForProject(project.id)) : { started: {}, available: { pcb: true }, recommended: 'pcb', startedAt: {} };
+  const stageProgression = project ? stageProgress(project, store.inProject(sessions, project.id)) : { started: {}, available: { pcb: true }, recommended: 'pcb', startedAt: {} };
   const stage = participantStage({ user, project, activeSession });
   return { stage, user, projects, project, activeSession, stageProgression };
 }

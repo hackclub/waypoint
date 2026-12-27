@@ -24,6 +24,7 @@ oauth_config:
       - emoji:read
       - channels:history
       - channels:read
+      - channels:write.invites
       - groups:history
       - groups:read
       - im:write

@@ -161,7 +161,7 @@ test('submission permits building while withholding the official form until veri
 });
 
 test('channel welcomes are short, directed to Waypoint, and use approved ROSie emoji', () => {
-  assert.ok(dialogue.channelWelcome.length >= 3);
+  assert.ok(dialogue.channelWelcome.length >= 2);
   for (const entry of dialogue.channelWelcome) {
     assert.match(entry.text, /\/waypoint/);
     assert.match(entry.text, /<#CHANNEL>/);

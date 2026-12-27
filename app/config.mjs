@@ -35,6 +35,9 @@ export const config = {
   airtable: {
     token: optional('AIRTABLE_TOKEN'),
     baseId: optional('AIRTABLE_BASE_ID'),
+    // Airtable allows five requests a second for the whole base, shared by every
+    // client. Stay under it: exceeding it locks the base out for 30 seconds.
+    requestsPerSecond: Math.max(1, Math.floor(Number(optional('AIRTABLE_REQUESTS_PER_SECOND', '4'))) || 4),
     tables: {
       users: optional('AIRTABLE_USERS_TABLE', 'Waypoint Users'),
       projects: optional('AIRTABLE_PROJECTS_TABLE', 'Waypoint Projects'),

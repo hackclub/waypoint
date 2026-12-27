@@ -2,13 +2,13 @@
 
 The root private view is **Your Waypoint**. Its modal title is the only page title. It shows one contextual greeting, robot name with compact tracked time, and numbered stages:
 
-The public website's **Join #waypoint** link opens Hack Club Auth and returns to `#waypoint` after authorization. Hack Club manages workspace and channel access. ROSie sends one private welcome after a `#waypoint` membership event. The website flow does not create a robot or complete Waypoint setup. In Slack, Hack Club Auth, Hackatime, Lapse, and a robot name remain the required onboarding sequence before building. Eligibility is checked when the participant opens the official final submission, never before they can join, read guides, or complete onboarding.
+The public website's **Join #waypoint** link opens Hack Club Auth and returns to `#waypoint` after authorization. Hack Club manages workspace and channel access. Running `/waypoint` also adds the person to `#waypoint` and `#waypoint-announcements`. ROSie sends one private welcome after a `#waypoint` membership event. The website flow does not create a robot or complete Waypoint setup. In Slack, Hack Club Auth, Hackatime, Lapse, and a robot name remain the required onboarding sequence before building. Eligibility is checked when the participant opens the official final submission, never before they can join, read guides, or complete onboarding.
 
 1. PCB — Design the control board.
 2. Chassis — Design the body of your robot.
 3. Firmware — Build your starter ROS 2 package.
 
-Unavailable stages are informative only. Available stages use `Start` until their first published session and `Continue` afterward. The recommended available stage is the only primary button.
+Unavailable stages are informative only. Available stages use `Start` until their first published session and `Continue` afterward. The recommended available stage is the only primary button. Buttons that open a menu show ROSie's loading screen first, then fill it in place.
 
 When a build is active, replace stage selection with the current category, goal, build-thread link, finish action, and cancellation action. Never show a timer or treat a session as component completion.
 

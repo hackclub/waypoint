@@ -30,26 +30,46 @@ function slackFailure(method, result, response) {
   return Object.assign(new Error(`Slack ${method}: ${result.error || response.status}`), { slackError: result.error || String(response.status), slackDetails: result.response_metadata?.messages });
 }
 
+async function callSlack(method, url, options = {}) {
+  if (!config.slack.botToken) throw new Error('SLACK_BOT_TOKEN is not configured');
+  for (let attempt = 1; ; attempt += 1) {
+    const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${config.slack.botToken}`, ...options.headers }, signal: AbortSignal.timeout(15_000) });
+    const result = await response.json().catch(() => null);
+    if (result?.ok) return result;
+    // A rate-limited call did nothing, so repeating it cannot post twice.
+    if (response.status === 429 && attempt < 3) {
+      const seconds = Number(response.headers.get('retry-after') ?? 1);
+      await new Promise((resolve) => { setTimeout(resolve, (Number.isFinite(seconds) ? Math.min(seconds, 30) : 1) * 1000); });
+      continue;
+    }
+    // Without a readable answer the call may still have worked, so this must not
+    // look like a refusal from Slack.
+    if (!result) throw new Error(`No readable answer from Slack for ${method} (HTTP ${response.status})`);
+    throw slackFailure(method, result, response);
+  }
+}
+
 export async function slack(method, body) {
   const captured = capturePrivateSlackCall(method, body);
   if (captured) return captured;
-  if (!config.slack.botToken) throw new Error('SLACK_BOT_TOKEN is not configured');
-  const response = await fetch(`${slackApi}/${method}`, { method: 'POST', headers: { Authorization: `Bearer ${config.slack.botToken}`, 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(body) });
-  const result = await response.json();
-  if (!result.ok) throw slackFailure(method, result, response);
-  return result;
+  return callSlack(method, `${slackApi}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(body) });
+}
+
+// Changes an open menu. People close menus while ROSie is still working, and
+// Slack then answers not_found; there is nothing left to update.
+export async function updateView(viewId, view) {
+  try { return await slack('views.update', { view_id: viewId, view }); } catch (error) {
+    if (error.slackError === 'not_found') return null;
+    throw error;
+  }
 }
 
 export async function slackGet(method, params = {}) {
-  if (!config.slack.botToken) throw new Error('SLACK_BOT_TOKEN is not configured');
   const url = new URL(`${slackApi}/${method}`);
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
   }
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${config.slack.botToken}` } });
-  const result = await response.json();
-  if (!result.ok) throw slackFailure(method, result, response);
-  return result;
+  return callSlack(method, url);
 }
 
 // Image URLs for the workspace's custom emoji, used only by the admin pages.
@@ -409,11 +429,14 @@ export function accountModal({ provider, connected, connectUrl }) {
 export function trackingModal(project, { empty = false, detected = [] } = {}) {
   const linked = (() => { try { const parsed = JSON.parse(project.fields['Hackatime Projects'] || '[]'); return Array.isArray(parsed) ? parsed : []; } catch { return String(project.fields['Hackatime Projects'] || '').split(',').map((item) => item.trim()).filter(Boolean); } })();
   const choices = detected.slice(0, 100).map((project) => ({ text: plain(`${project.name}${project.archived ? ' · archived' : ''}`, 75), value: project.name }));
+  // Slack rejects the whole menu unless each preselected option is identical to
+  // one on offer, so archived labels must match and vanished projects drop out.
+  const preselected = choices.filter((choice) => linked.includes(choice.value));
   // Slack's static multi-select has its own typeahead and avoids a second
   // interactivity round-trip for nearly every participant. Keep external
   // search for accounts with more than Slack's 100-option static limit.
   const element = detected.length > 0 && detected.length <= 100
-    ? { type: 'multi_static_select', action_id: 'value', placeholder: plain('Choose detected projects'), options: choices, ...(linked.length && { initial_options: linked.slice(0, 100).map((name) => ({ text: plain(name, 75), value: name })) }) }
+    ? { type: 'multi_static_select', action_id: 'value', placeholder: plain('Choose detected projects'), options: choices, ...(preselected.length && { initial_options: preselected }) }
     : { type: 'multi_external_select', action_id: 'value', min_query_length: 0, placeholder: plain('Search your detected projects'), ...(linked.length && { initial_options: linked.slice(0, 100).map((name) => ({ text: plain(name, 75), value: name })) }) };
   return modal({ callback_id: 'wp_tracking_edit', title: 'Hackatime projects', submit: 'Save projects', metadata: { projectId: project.id }, blocks: [header('link code projects'), section(empty ? "haven't started coding yet? no worries! once Hackatime detects your first project, come back here and link it." : 'choose the projects Hackatime has detected. all time in the selected projects counts.'), input({ id: 'projects', label: 'your Hackatime projects', optional: true, element }), context(['PCB and chassis work use Lapse, not Hackatime.']), actions([linkButton('Set up Hackatime', 'wp_open_hackatime_setup', 'https://hackatime.hackclub.com/my/wakatime_setup'), button('Back to settings', 'wp_settings')])] });
 }

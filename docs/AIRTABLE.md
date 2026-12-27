@@ -2,7 +2,7 @@
 
 Waypoint deliberately uses the existing program Airtable base rather than introducing a second database. The standard linked YSWS submission table remains the authority for final submissions and the **Automation - Submit to Unified YSWS** action. This service adds six operational tables in that same base; it never calls the Unified DB directly.
 
-Create the following tables exactly (or provide their names via the `AIRTABLE_*_TABLE` variables). `Participant` and `Project` should be linked-record fields pointing to the tables named below. All URLs can be URL fields; all timestamps can be date/time fields; numeric seconds are number fields.
+Create the following tables exactly (or provide their names via the `AIRTABLE_*_TABLE` variables). `Participant` and `Project` should be linked-record fields pointing to the tables named below. Keep `Slack ID` as the primary field of `Waypoint Users`: it lets ROSie find one participant's rows without reading whole tables. All URLs can be URL fields; all timestamps can be date/time fields; numeric seconds are number fields.
 
 | Table | Fields |
 | --- | --- |
