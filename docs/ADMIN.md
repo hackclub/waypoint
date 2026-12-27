@@ -16,6 +16,7 @@ every form includes a short-lived CSRF token.
 | Time audits | Source-separated measurements | inspect and refresh Hackatime, PCB Lapse, chassis Lapse, tracked, eligible, and approved totals |
 | Review queue | Human final decisions | approved-hours cap, request changes, approve, reject, reviewer feedback and internal justification |
 | Fulfillment | Kit/grant/print/shipping operations | update internal status, tracking number, and notes; never sends grants or shipments automatically |
+| ROSie messages | Lore and announcements posted as ROSie | write and preview a message, add buttons, send it now or schedule it, cancel a scheduled message |
 | Activity log | Audit trail | views Waypoint Events, including administrator mutations |
 
 ## Safety boundaries
@@ -39,6 +40,18 @@ every form includes a short-lived CSRF token.
 - **Access is limited.** Each session belongs to one administrator and one participant, lives in memory, and ends after 30 idle minutes or a restart. Forms need a CSRF token, and the server only accepts controls that were on the current screen.
 
 A build waiting for its update also shows a Build thread panel. An update saved there completes the build without posting the text in Slack.
+
+## Writing as ROSie
+
+The ROSie messages workspace posts to any channel ROSie has been invited to. It is for lore and announcements, not for replying to participants.
+
+- **Formatting.** Messages use Slack's own markup, including mentions and every workspace emoji. Link buttons and a button that opens the presser's private `/waypoint` menu are built in. Block Kit JSON covers anything else, but a custom button only does something if ROSie already handles its `action_id`.
+- **Drafts.** One unsent draft is saved in the browser it was written in. It is not shared between administrators.
+- **Scheduling.** Slack stores scheduled messages, so they are sent even if Waypoint restarts. They can be up to 120 days ahead. To change one, cancel it and schedule it again; Slack refuses cancellation in the last minute.
+- **Uncertain delivery.** If Slack does not answer, the page says so instead of retrying, because the message may already be posted.
+- **Logging.** Sending, scheduling, and cancelling are recorded in the activity log.
+
+Private channels are listed only when ROSie has the `groups:read` scope, and emoji pictures need `emoji:read`.
 
 ## Airtable migration
 

@@ -15,6 +15,8 @@ const json = (response, value, status = 200) => { response.writeHead(status, { '
 export async function startHarness(env = {}) {
   const tables = {};
   const slackCalls = [];
+  // Slack method -> extra response fields, or a function of the request body.
+  const slackReplies = {};
   const airtablePaths = [];
   // OAuth code -> the profile each provider returns for that account.
   const accounts = {};
@@ -44,8 +46,10 @@ export async function startHarness(env = {}) {
       return json(response, { records: [...rows.values()].filter((row) => wanted.every(([key, value]) => String(row.fields[key] ?? '') === value)) });
     }
     if (host === 'slack.com') {
-      slackCalls.push({ method: rest.at(-1), body: raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams) });
-      return json(response, { ok: true, ts: `${Date.now() / 1000}`, channel: 'C1', view: { id: 'V1' }, messages: [] });
+      const call = { method: rest.at(-1), body: raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams) };
+      slackCalls.push(call);
+      const reply = slackReplies[call.method];
+      return json(response, { ok: true, ts: `${Date.now() / 1000}`, channel: 'C1', view: { id: 'V1' }, messages: [], ...(typeof reply === 'function' ? reply(call.body) : reply) });
     }
     if (path.endsWith('token')) return json(response, { access_token: new URLSearchParams(raw).get('code') });
     const account = accounts[token] || {};
@@ -92,5 +96,5 @@ export async function startHarness(env = {}) {
   const slackPost = (path, body, { secret = signingSecret, timestamp = Math.floor(Date.now() / 1000) } = {}) => fetch(`${base}${path}`, { method: 'POST', headers: { 'x-slack-request-timestamp': String(timestamp), 'x-slack-signature': `v0=${hmac(secret, `v0:${timestamp}:${body}`)}` }, body });
   const interact = async (payload) => { const response = await slackPost('/slack/interactions', new URLSearchParams({ payload: JSON.stringify(payload) }).toString()); await new Promise((resolve) => setTimeout(resolve, 250)); return response; };
   const stop = async () => { if (server.exitCode === null && server.signalCode === null) { const exited = once(server, 'exit'); server.kill(); await exited; } mock.close(); mock.closeAllConnections(); };
-  return { base, server, tables, table, seed, accounts, slackCalls, airtablePaths, rawRequest, alive, slackPost, interact, stop, log: () => output };
+  return { base, server, tables, table, seed, accounts, slackCalls, slackReplies, airtablePaths, rawRequest, alive, slackPost, interact, stop, log: () => output };
 }

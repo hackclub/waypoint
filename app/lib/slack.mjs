@@ -25,13 +25,18 @@ const modal = ({ callback_id, title, blocks, submit, metadata = {}, close = 'Clo
 const titleCase = (value) => String(value || 'work').replace(/^./, (letter) => letter.toUpperCase());
 export const duration = (seconds) => { const minutes = Math.max(0, Math.round(Number(seconds || 0) / 60)); return minutes === 0 ? '0h' : `${Math.floor(minutes / 60)}h ${minutes % 60}m`; };
 
+// `slackError` is present only when Slack itself answered with a refusal.
+function slackFailure(method, result, response) {
+  return Object.assign(new Error(`Slack ${method}: ${result.error || response.status}`), { slackError: result.error || String(response.status), slackDetails: result.response_metadata?.messages });
+}
+
 export async function slack(method, body) {
   const captured = capturePrivateSlackCall(method, body);
   if (captured) return captured;
   if (!config.slack.botToken) throw new Error('SLACK_BOT_TOKEN is not configured');
   const response = await fetch(`${slackApi}/${method}`, { method: 'POST', headers: { Authorization: `Bearer ${config.slack.botToken}`, 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(body) });
   const result = await response.json();
-  if (!result.ok) throw new Error(`Slack ${method}: ${result.error || response.status}`);
+  if (!result.ok) throw slackFailure(method, result, response);
   return result;
 }
 
@@ -43,16 +48,18 @@ export async function slackGet(method, params = {}) {
   }
   const response = await fetch(url, { headers: { Authorization: `Bearer ${config.slack.botToken}` } });
   const result = await response.json();
-  if (!result.ok) throw new Error(`Slack ${method}: ${result.error || response.status}`);
+  if (!result.ok) throw slackFailure(method, result, response);
   return result;
 }
 
-// Image URLs for Waypoint's custom emoji, used only by the admin preview. Every
-// known name is present; the URL is '' when Slack cannot supply it (for example
-// before the app is reinstalled with emoji:read), so callers can show the name.
+// Image URLs for the workspace's custom emoji, used only by the admin pages.
+// Waypoint's own names are always present; the URL is '' when Slack cannot supply
+// it (for example before the app is reinstalled with emoji:read), so callers can
+// show the name.
 const emojiHost = 'https://emoji.slack-edge.com';
 let emojiCache = { images: null, expires: 0 };
-export async function emojiImages() {
+const waypointEmoji = [...new Set(Object.values(emoji).map((code) => code.slice(1, -1)))];
+export async function workspaceEmoji() {
   if (emojiCache.images && emojiCache.expires > Date.now()) return emojiCache.images;
   let listed = {};
   let ttl = 60 * 60_000;
@@ -69,16 +76,34 @@ export async function emojiImages() {
     if (entry.startsWith('alias:')) return depth < 5 ? resolve(entry.slice(6), depth + 1) : '';
     return entry.startsWith(`${emojiHost}/`) ? entry : '';
   };
-  const images = Object.fromEntries(Object.values(emoji).map((code) => code.slice(1, -1)).map((name) => [name, resolve(name)]));
+  const images = Object.fromEntries([...waypointEmoji, ...Object.keys(listed)].map((name) => [name, resolve(name)]));
   emojiCache = { images, expires: Date.now() + ttl };
   return images;
+}
+
+export async function emojiImages() {
+  const images = await workspaceEmoji();
+  return Object.fromEntries(waypointEmoji.map((name) => [name, images[name]]));
+}
+
+export async function searchEmoji(query, max = 60) {
+  const images = await workspaceEmoji();
+  const wanted = String(query || '').toLowerCase().replaceAll(':', '').trim();
+  const names = wanted
+    ? Object.keys(images).filter((name) => name.includes(wanted)).sort((a, b) => b.startsWith(wanted) - a.startsWith(wanted) || a.localeCompare(b))
+    : waypointEmoji;
+  return names.slice(0, max).map((name) => ({ name, url: images[name] }));
 }
 
 export function isWaypointChannel(channel) {
   const id = typeof channel === 'object' ? channel?.id : '';
   if (id && (id === config.slack.communityChannelId || config.slack.allowedChannelIds.has(id))) return true;
-  if (config.slack.allowedChannelIds.size || config.slack.communityChannelId) return false;
   const name = typeof channel === 'string' ? channel : channel?.name || channel?.channel_name || '';
+  // The fallback channel receives builds too, so ROSie must answer there. It is
+  // usually configured by name; Slack channel names are unique in a workspace.
+  const fallback = config.slack.fallbackCommunityChannel.replace(/^#/, '');
+  if (fallback && (id === fallback || name === fallback)) return true;
+  if (config.slack.allowedChannelIds.size || config.slack.communityChannelId) return false;
   return String(name).toLowerCase().includes('waypoint');
 }
 

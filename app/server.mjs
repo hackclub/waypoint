@@ -10,9 +10,11 @@ import { dialogue, pickDialogue } from './lib/copy.mjs';
 import { hmac, readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { actingPage } from './lib/block-kit-html.mjs';
 import { adminPage } from './lib/html.mjs';
+import { messagePreview, messagesPage } from './lib/messages-html.mjs';
+import { buildMessage, cancelScheduled, deliver, deliveryError, readSendTime, rosieChannels, scheduledMessages } from './lib/rosie-messages.mjs';
 import { emoji } from './lib/emoji.mjs';
 import { actAs, actingAdmin, currentView, findActingSession, pressedAction, readInputs, showView, startActingSession } from './lib/impersonation.mjs';
-import { accountModal, appHomeBlocks, button, categoryStartModal, emojiImages, escapeMrkdwn, isWaypointChannel, lapseAttachmentModal, linkAction, loadingModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionStartedModal, settingsModal, slack, slackGet, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, value, waypointDashboard, workHistoryModal } from './lib/slack.mjs';
+import { accountModal, appHomeBlocks, button, categoryStartModal, emojiImages, escapeMrkdwn, isWaypointChannel, lapseAttachmentModal, linkAction, loadingModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, searchEmoji, selected, sessionStartedModal, settingsModal, slack, slackGet, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, value, waypointDashboard, workHistoryModal, workspaceEmoji } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
 import { getParticipantState } from './lib/participant-state.mjs';
@@ -74,11 +76,11 @@ const securityHeaders = {
 
 // Participant text is escaped, but admin pages hold PII: only our own nonce'd
 // script may run, and nothing on the page may load from or send to elsewhere.
-function sendAdminPage(response, html, { imageSource = '' } = {}) {
+function sendAdminPage(response, html, { imageSource = '', connect = false, status = 200 } = {}) {
   const nonce = crypto.randomBytes(16).toString('base64');
-  return send(response, 200, html.replaceAll('<script>', `<script nonce="${nonce}">`), {
+  return send(response, status, html.replaceAll('<script>', `<script nonce="${nonce}">`), {
     'Content-Type': 'text/html; charset=utf-8',
-    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';${imageSource && ` img-src ${imageSource};`} form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';${imageSource && ` img-src ${imageSource};`}${connect ? " connect-src 'self';" : ''} form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
   });
 }
 
@@ -624,7 +626,13 @@ async function handleAction(body) {
     await store.updateOnboarding(user.id, 'NEEDS_AUTH');
     return replaceModal(body, onboardingModal({ stage: 'NEEDS_AUTH' }, { connectUrls: { auth: connectionUrl('auth', body.user.id) }, guidesUrl: config.guidesUrl }));
   }
-  if (actionId === 'wp_open_home') return openModal(body, viewForState(participantState, body.user.id));
+  if (actionId === 'wp_open_home') {
+    await openModal(body, viewForState(participantState, body.user.id));
+    // A public button can be someone's first contact with ROSie. Save them now,
+    // or the first setup step has no record to continue from.
+    if (!user) { await store.ensureOnboardingUser({ slackId: body.user.id, name: body.user.name || '' }); participantStateCache.delete(body.user.id); }
+    return;
+  }
   if (actionId === 'wp_refresh_state') return refreshSurface(body.user.id, inModal(body) ? body.view.id : '');
   if (actionId === 'wp_open_start') {
     if (participantState.stage !== 'READY_TO_BUILD') return showNotice(body, { title: 'Finish setup first', text: 'finish your Waypoint setup before starting a public build session.' });
@@ -1146,6 +1154,84 @@ function validAdminCsrf(admin, token) {
   return Boolean(admin?.userId) && csrf?.type === 'csrf' && csrf.userId === admin.userId;
 }
 
+// ROSie messages written by administrators. A double click waits for the first
+// delivery instead of posting twice.
+const deliveries = new Map();
+const newMessageId = () => crypto.randomBytes(16).toString('base64url');
+
+async function sendMessagesPage(response, admin, { draft, errors, done, status } = {}) {
+  const unavailable = (what) => (error) => { console.error(`Unable to load ${what}`, error.message); return null; };
+  const [overview, listed, scheduled] = await Promise.all([
+    store.listAdminOverview(),
+    rosieChannels().catch(unavailable('ROSie channels')),
+    scheduledMessages().catch(unavailable('scheduled messages')),
+  ]);
+  const messages = messagesPage({ csrf: adminCsrf(admin.userId), messageId: newMessageId(), channels: listed?.channels, privateHidden: listed?.privateHidden, scheduled, draft, errors, done });
+  return sendAdminPage(response, adminPage({ overview, tab: 'messages', messages }), { imageSource: 'https://emoji.slack-edge.com', connect: true, status });
+}
+
+const messagesDone = (kind, { channel = '', ts = '' } = {}) => `/admin?${new URLSearchParams({ tab: 'messages', done: kind, ...(channel && { channel }), ...(ts && { ts }) })}`;
+
+function readMessagesDone(params) {
+  const kind = params.get('done'); const channel = params.get('channel') || ''; const ts = params.get('ts') || '';
+  if (!['sent', 'scheduled', 'cancelled'].includes(kind) || !/^[A-Z0-9]*$/.test(channel)) return null;
+  return { kind, channel, ts: /^\d+\.\d+$/.test(ts) ? ts : '' };
+}
+
+async function handleMessageSend(request, response, admin) {
+  const draft = form(await rawBody(request));
+  const refuse = (errors, status = 400) => sendMessagesPage(response, admin, { draft, errors, status });
+  // Writing can outlast the form's token. Nothing is sent, and nothing is lost.
+  if (!validAdminCsrf(admin, draft.csrf)) return refuse(['This page had expired, so nothing was sent. Check the message and send it again.'], 403);
+  if (!['send', 'schedule'].includes(draft.mode) || !draft.messageId) return refuse(['Choose Send now or Schedule.']);
+  const { errors, message } = buildMessage(draft);
+  const time = draft.mode === 'schedule' ? readSendTime(draft) : {};
+  if (time.error) errors.push(time.error);
+  if (errors.length) return refuse(errors);
+  const key = `${admin.userId}:${draft.messageId}`;
+  if (!deliveries.has(key)) {
+    deliveries.set(key, (async () => {
+      const listed = await rosieChannels().catch(() => null);
+      if (!listed) return { error: 'Slack did not return ROSie’s channels, so nothing was sent. Try again.' };
+      if (!listed.channels.some((channel) => channel.id === draft.channel)) return { error: 'Choose a channel ROSie is in.' };
+      try {
+        const sent = await deliver({ channel: draft.channel, message, postAt: time.postAt });
+        // The message is already out, so a logging failure must not look like a failed send.
+        await store.recordEvent({ type: `admin_rosie_message_${time.postAt ? 'scheduled' : 'sent'}`, slackId: `admin:${admin.userId}`, metadata: { ...sent, ...(time.postAt && { postAt: time.postAt }), text: message.text.slice(0, 200) } }).catch((error) => console.error('Unable to log a ROSie message', error));
+        return { sent };
+      } catch (error) {
+        console.error('ROSie message was not delivered', error);
+        return { error: deliveryError(error) };
+      }
+    })());
+    setTimeout(() => deliveries.delete(key), 60 * 60_000).unref();
+  }
+  const result = await deliveries.get(key);
+  if (result.error) return refuse([result.error]);
+  return send(response, 302, '', { Location: messagesDone(time.postAt ? 'scheduled' : 'sent', result.sent) });
+}
+
+async function handleMessageCancel(request, response, admin) {
+  const body = form(await rawBody(request));
+  if (!validAdminCsrf(admin, body.csrf)) return send(response, 403, 'Forbidden');
+  try {
+    await cancelScheduled(body.channel, body.id);
+  } catch (error) {
+    console.error('Unable to cancel a scheduled ROSie message', error);
+    return sendMessagesPage(response, admin, { errors: ['Slack did not confirm the cancellation. A message due within about a minute can no longer be cancelled. Check the scheduled list below.'], status: 502 });
+  }
+  await store.recordEvent({ type: 'admin_rosie_message_cancelled', slackId: `admin:${admin.userId}`, metadata: { channel: body.channel, id: body.id } }).catch((error) => console.error('Unable to log a cancelled ROSie message', error));
+  return send(response, 302, '', { Location: messagesDone('cancelled') });
+}
+
+// Slack hides a private channel's name in slash commands, so ask for it.
+async function commandAllowedIn({ id, name }) {
+  if (isWaypointChannel({ id, name })) return true;
+  if (name !== 'privategroup') return false;
+  const info = await slackGet('conversations.info', { channel: id }).catch((error) => { console.warn('Unable to identify a private channel', error.message); return null; });
+  return Boolean(info?.channel?.name) && isWaypointChannel({ id, name: info.channel.name });
+}
+
 async function serveStatic(request, response, pathname) {
   let decoded;
   try { decoded = decodeURIComponent(pathname); } catch { return send(response, 400, 'Bad request'); }
@@ -1185,6 +1271,7 @@ async function handler(request, response) {
     if (request.method === 'GET' && url.pathname === '/admin') {
       const admin = adminUser(request);
       if (!admin) return send(response, 302, '', { Location: '/auth/login' });
+      if (url.searchParams.get('tab') === 'messages') return await sendMessagesPage(response, admin, { done: readMessagesDone(url.searchParams) });
       return sendAdminPage(response, adminPage({
         overview: await store.listAdminOverview(),
         csrf: adminCsrf(admin.userId),
@@ -1194,6 +1281,17 @@ async function handler(request, response) {
         selectedSession: url.searchParams.get('session'),
         integrations: integrationStatus(),
       }));
+    }
+    if (request.method === 'GET' && url.pathname === '/admin/messages/emoji') {
+      if (!adminUser(request)) return send(response, 403, 'Forbidden');
+      return json(response, 200, { emoji: await searchEmoji(url.searchParams.get('q')) });
+    }
+    if (request.method === 'POST' && ['/admin/messages', '/admin/messages/preview', '/admin/messages/cancel'].includes(url.pathname)) {
+      const admin = adminUser(request);
+      if (!admin) return send(response, 403, 'Forbidden');
+      if (url.pathname === '/admin/messages') return await handleMessageSend(request, response, admin);
+      if (url.pathname === '/admin/messages/cancel') return await handleMessageCancel(request, response, admin);
+      return json(response, 200, { html: messagePreview(buildMessage(form(await rawBody(request))), await workspaceEmoji()) });
     }
     if (['GET', 'POST'].includes(request.method) && /^\/admin\/participants\/[^/]+\/preview$/.test(url.pathname)) {
       const admin = adminUser(request);
@@ -1288,7 +1386,7 @@ async function handler(request, response) {
       if (url.pathname === '/slack/commands') {
         console.info('Accepted Slack slash command');
         const payload = form(raw);
-        if (!isWaypointChannel({ id: payload.channel_id, name: payload.channel_name })) return json(response, 200, { response_type: 'ephemeral', text: 'ROSie only works in an allowed Waypoint channel.' });
+        if (!await commandAllowedIn({ id: payload.channel_id, name: payload.channel_name })) return json(response, 200, { response_type: 'ephemeral', text: 'ROSie only works in an allowed Waypoint channel.' });
         if (!store.isConfigured()) return json(response, 200, { response_type: 'ephemeral', text: 'Waypoint is still being configured. An administrator needs to connect Airtable first.' });
         send(response, 200);
         void store.ensureOnboardingUser({ slackId: payload.user_id, name: payload.user_name || '' })

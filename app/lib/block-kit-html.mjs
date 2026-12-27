@@ -25,12 +25,14 @@ export function mrkdwnHtml(text, images = {}) {
   const park = (html) => `\0${parked.push(html) - 1}\0`;
   const restore = (html) => html.replace(/\0(\d+)\0/g, (_, index) => restore(parked[index]));
   const html = escapeHtml(decode(String(text ?? '').replace(/\0/g, '')
+    .replace(/```\n?([\s\S]+?)```/g, (_, code) => park(`<pre class="sk-pre">${escapeHtml(decode(code))}</pre>`))
     .replace(/`([^`\n]+)`/g, (_, code) => park(`<code>${escapeHtml(decode(code))}</code>`))
     .replace(/<([^<>|]+)(?:\|([^<>]*))?>/g, (_, target, label) => park(`<span class="sk-link">${escapeHtml(decode(label || target))}</span>`))
     .replace(shortcode, (match, name) => Object.hasOwn(images, name) ? park(emojiHtml(name, images)) : match)))
     .replace(/(^|[^\w*])\*(\S(?:[^*\n]*\S)?)\*(?![\w*])/g, '$1<b>$2</b>')
     .replace(/(^|[^\w_])_(\S(?:[^_\n]*\S)?)_(?![\w_])/g, '$1<i>$2</i>')
-    .replace(/(^|[^\w~])~(\S(?:[^~\n]*\S)?)~(?![\w~])/g, '$1<s>$2</s>');
+    .replace(/(^|[^\w~])~(\S(?:[^~\n]*\S)?)~(?![\w~])/g, '$1<s>$2</s>')
+    .replace(/^(?:&gt;[^\n]*(?:\n|$))+/gm, (quote) => `<blockquote class="sk-quote">${quote.replace(/^&gt; ?/gm, '').replace(/\n$/, '')}</blockquote>`);
   return restore(html);
 }
 
@@ -95,7 +97,11 @@ export function modalHtml(view, images = {}, ui = null) {
   return `<div class="sk-modal"><div class="sk-title"><span class="sk-app" aria-hidden="true">R</span><b>${textHtml(view.title, images)}</b><span class="sk-x" aria-hidden="true">×</span></div><div class="sk-body">${blocksHtml(view.blocks, images, ui)}</div><div class="sk-footer">${close}${submit}</div></div>`;
 }
 
+// A posted message, drawn without working controls.
+export const messageHtml = (blocks, images = {}) => `<div class="sk-modal sk-message"><div class="sk-body"><div><b>Rosie</b> <span class="sk-emoji-missing">APP</span></div>${blocksHtml(blocks, images)}</div></div>`;
+
 export const modalStyles = `
+  .sk-pre{margin:4px 0;padding:8px;border:1px solid #ddd;border-radius:4px;background:#f8f8f8;font:12px Consolas,monospace;white-space:pre-wrap}.sk-quote{margin:4px 0;padding-left:12px;border-left:4px solid #ddd}
   .sk-stage{display:flex;justify-content:center;align-items:flex-start;padding:28px 12px;background:#6b6b6b;box-shadow:var(--sunken)}
   .sk-modal{width:520px;max-width:100%;background:#fff;color:#1d1c1d;border-radius:8px;box-shadow:0 12px 40px rgba(0,0,0,.35);font:15px/1.467 Lato,"Slack-Lato","Helvetica Neue",Helvetica,Arial,sans-serif}
   .sk-title{display:flex;align-items:center;gap:10px;padding:18px 24px;font-size:20px}.sk-title b{flex:1;font-weight:700}
