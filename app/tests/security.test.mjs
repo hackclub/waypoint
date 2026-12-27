@@ -206,8 +206,34 @@ test('a Lapse attempt nearly out of time gets a full one when clicked, and a dea
   const expired = signedToken(appSecret, { type: 'lapse', slackId: 'UATTACKER', nonce: 'n' }, -5);
   for (const pathname of [`/lapse/connect?state=${encodeURIComponent(expired)}`, `/lapse/callback?error=upstream_access_denied&state=${encodeURIComponent(attempt)}`]) {
     const response = await get(pathname);
-    assert.equal(response.status, 400); assert.match(await response.text(), /auth\?force=1.*run \/waypoint/);
+    assert.equal(response.status, 400); assert.match(await response.text(), /run \/waypoint.*sign out first/);
   }
+});
+
+test('a Lapse connection survives brief refusals and explains lasting ones', async () => {
+  const state = () => link('lapse', 'UATTACKER', { nonce: 'n' });
+  Object.assign(app.lapse, { refusals: 1, requests: 0 });
+  assert.equal((await callback('lapse', state(), 'attacker')).status, 200);
+  assert.equal(app.lapse.requests, 3);
+  assert.ok(user('recAttacker')['Lapse Token'].startsWith('v1.'));
+  delete user('recAttacker')['Lapse Token'];
+  Object.assign(app.lapse, { refusals: 99, requests: 0 });
+  const refused = await callback('lapse', state(), 'attacker');
+  app.lapse.refusals = 0;
+  assert.equal(refused.status, 502); assert.match(await refused.text(), /not a problem with your account/);
+  assert.equal(app.lapse.requests, 3); assert.equal(user('recAttacker')['Lapse Token'], undefined);
+});
+test('Lapse recovery appears once Connect Lapse is pressed, and connecting still moves the menu on', async () => {
+  app.seed(USERS, 'recSetup', { 'Slack ID': 'USETUP', Name: 'Sam', 'Hack Club ID': 'ident!sam', Email: 'sam@example.com', 'Hackatime Token': 'x', 'Hackatime User ID': '12', 'Onboarding Stage': 'NEEDS_LAPSE' });
+  app.accounts.setup = { lapse: { id: 'l12', slackId: 'USETUP', hackatimeId: '12' } };
+  const press = (action_id) => app.interact({ type: 'block_actions', user: { id: 'USETUP' }, trigger_id: 't', view: { id: 'VSETUP', type: 'modal' }, actions: [{ action_id }] });
+  const shown = () => text(app.slackCalls.filter((call) => call.method === 'views.update' && call.body.view_id === 'VSETUP').at(-1)?.body.view);
+  await press('wp_refresh_state');
+  assert.match(shown(), /Connect Lapse/); assert.doesNotMatch(shown(), /wp_open_lapse_sign_out/);
+  await press('wp_open_needs_lapse');
+  assert.match(shown(), /wp_open_lapse_sign_out/); assert.match(shown(), /lapse\/connect\?state=/);
+  assert.equal((await callback('lapse', link('lapse', 'USETUP', { nonce: 'n' }), 'setup')).status, 200);
+  assert.match(shown(), /every robot needs a name/); assert.doesNotMatch(shown(), /wp_open_lapse_sign_out/);
 });
 
 // --- Administrators acting as a participant. ---

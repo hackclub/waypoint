@@ -132,13 +132,14 @@ export function loadingModal(entry = pickDialogue(dialogue.loadingRobot)) {
 }
 
 // Lapse can fail on its own approval page, where Waypoint never hears about it.
-// A fresh Lapse sign-in and a second attempt is the recovery we can offer.
-const lapseRetryBlocks = () => [
-  context(['if Lapse shows an error, sign in to Lapse again, then come back here and try connecting once more.']),
-  actions([linkButton('Sign in to Lapse again', 'wp_open_lapse_sign_in', config.lapseSignInUrl)]),
+// Once someone has tried to connect, offer the way to a clean Lapse sign-in.
+const lapseRetryBlocks = (connect) => [
+  divider(),
+  section(`*did Lapse show an error?*\nopen Lapse, choose Sign out in its settings, then come back and press ${connect}. Lapse will sign you in again.`),
+  actions([linkButton('Open Lapse to sign out', 'wp_open_lapse_sign_out', config.lapseUrl)]),
 ];
 
-export function onboardingModal(state, { connectUrls = {}, guidesUrl = '' } = {}) {
+export function onboardingModal(state, { connectUrls = {}, guidesUrl = '', lapseTried = false } = {}) {
   if (state.stage === 'NEW') {
     const entry = pickDialogue(dialogue.welcome);
     return modal({ callback_id: 'wp_onboarding', title: 'Welcome to Waypoint', blocks: [header('haii!!'), section(withEmoji(entry)), actions([button("Let's build a robot!", 'wp_begin_onboarding', undefined, 'primary'), guidesUrl && linkButton('Build guides', 'wp_open_guides', guidesUrl)])] });
@@ -151,7 +152,7 @@ export function onboardingModal(state, { connectUrls = {}, guidesUrl = '' } = {}
   };
   const [step, title, body, label, url] = screens[state.stage] || screens.NEEDS_AUTH;
   const action = url ? linkButton(label, `wp_open_${state.stage.toLowerCase()}`, url, 'primary') : button(label, 'wp_create_project', undefined, 'primary');
-  return modal({ callback_id: 'wp_onboarding', title: 'Waypoint setup', blocks: [context([step]), header(title), section(body), actions([action]), ...(state.stage === 'NEEDS_LAPSE' ? lapseRetryBlocks() : [])] });
+  return modal({ callback_id: 'wp_onboarding', title: 'Waypoint setup', blocks: [context([step]), header(title), section(body), actions([action]), ...(state.stage === 'NEEDS_LAPSE' && lapseTried ? lapseRetryBlocks('Connect Lapse') : [])] });
 }
 
 export function onboardingBlocks({ authConnected, hackatimeConnected, lapseConnected, hasProject }) {
@@ -428,9 +429,9 @@ export function settingsModal(state, { connectUrls = {} } = {}) {
   return modal({ callback_id: 'wp_settings', title: 'Settings', close: 'Close menu', submit: 'Back', blocks });
 }
 
-export function accountModal({ provider, connected, connectUrl }) {
+export function accountModal({ provider, connected, connectUrl, tried = false }) {
   const title = provider === 'auth' ? 'Hack Club' : provider === 'hackatime' ? 'Hackatime' : 'Lapse'; const disconnect = confirm({ title: `Disconnect ${title}?`, text: "ROSie will stop syncing this account until you connect it again. Your robot and saved work won't be deleted.", confirm: 'Disconnect', deny: 'Keep connected' });
-  return modal({ callback_id: 'wp_account', title, blocks: [header(title), section(connected ? 'Connected to Waypoint.' : 'This account needs to be connected again.'), actions([connectUrl && linkButton(connected ? 'Reconnect' : 'Connect', `wp_connect_${provider}`, connectUrl, 'primary'), connected && button('Disconnect', 'wp_disconnect_provider', provider, 'danger', disconnect)]), ...(provider === 'lapse' ? lapseRetryBlocks() : []), actions([button('Back to settings', 'wp_settings')])] });
+  return modal({ callback_id: 'wp_account', title, blocks: [header(title), section(connected ? 'Connected to Waypoint.' : 'This account needs to be connected again.'), actions([connectUrl && linkButton(connected ? 'Reconnect' : 'Connect', `wp_connect_${provider}`, connectUrl, 'primary'), connected && button('Disconnect', 'wp_disconnect_provider', provider, 'danger', disconnect)]), ...(provider === 'lapse' && tried ? lapseRetryBlocks(connected ? 'Reconnect' : 'Connect') : []), actions([button('Back to settings', 'wp_settings')])] });
 }
 
 export function trackingModal(project, { empty = false, detected = [] } = {}) {
@@ -496,7 +497,7 @@ const examplePrompt = { label: 'what did you get done? did you run into any prob
 const stageState = (started = {}, recommended = 'pcb') => ({ started, available: { pcb: true, chassis: Boolean(started.pcb || started.chassis), software: Boolean(started.pcb || started.software) }, recommended });
 const previewGuides = { pcb: 'https://example.com/pcb', chassis: 'https://example.com/chassis', software: 'https://example.com/firmware', submission: 'https://example.com/submission-requirements', all: 'https://example.com/guides' };
 export const blockKitPreviews = {
-  welcome: onboardingModal({ stage: 'NEW' }), onboardingAuth: onboardingModal({ stage: 'NEEDS_AUTH' }, { connectUrls: { auth: 'https://example.com/auth' } }), onboardingHackatime: onboardingModal({ stage: 'NEEDS_HACKATIME' }, { connectUrls: { hackatime: 'https://example.com/hackatime' } }), onboardingLapse: onboardingModal({ stage: 'NEEDS_LAPSE' }, { connectUrls: { lapse: 'https://example.com/lapse' } }), onboardingRobot: onboardingModal({ stage: 'NEEDS_PROJECT' }), accountLapse: accountModal({ provider: 'lapse', connected: true, connectUrl: 'https://example.com/lapse' }),
+  welcome: onboardingModal({ stage: 'NEW' }), onboardingAuth: onboardingModal({ stage: 'NEEDS_AUTH' }, { connectUrls: { auth: 'https://example.com/auth' } }), onboardingHackatime: onboardingModal({ stage: 'NEEDS_HACKATIME' }, { connectUrls: { hackatime: 'https://example.com/hackatime' } }), onboardingLapse: onboardingModal({ stage: 'NEEDS_LAPSE' }, { connectUrls: { lapse: 'https://example.com/lapse' } }), onboardingRobot: onboardingModal({ stage: 'NEEDS_PROJECT' }), onboardingLapseTried: onboardingModal({ stage: 'NEEDS_LAPSE' }, { connectUrls: { lapse: 'https://example.com/lapse' }, lapseTried: true }), accountLapse: accountModal({ provider: 'lapse', connected: true, connectUrl: 'https://example.com/lapse' }), accountLapseTried: accountModal({ provider: 'lapse', connected: true, connectUrl: 'https://example.com/lapse', tried: true }),
   missionNew: waypointDashboard(exampleState(), { guideUrls: { pcb: 'https://example.com/pcb', chassis: 'https://example.com/chassis', software: 'https://example.com/software' } }), missionReturning: waypointDashboard(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', 'Tracked Seconds': 7200, 'PCB Seconds': 1200 } } }), { guideUrls: { pcb: 'https://example.com/pcb', chassis: 'https://example.com/chassis', software: 'https://example.com/software' } }), missionActive: waypointDashboard(exampleState({ activeSession: exampleSession })), startBuilding: startSessionModal(), startPcb: categoryStartModal('pcb', { guideUrl: 'https://example.com/pcb' }), startChassis: categoryStartModal('chassis', { guideUrl: 'https://example.com/chassis' }), startSoftware: categoryStartModal('software', { guideUrl: 'https://example.com/software' }),
   publicActive: { type: 'home', blocks: publicSessionBlocks({ slackId: 'U123', robotName: 'Little Explorer', focus: 'pcb', goal: 'Design the motor controller circuit.', sessionId: 'recSession', guideUrl: 'https://example.com/guide', lapseUrl: 'https://lapse.hackclub.com' }) }, completionThreadPcb: { type: 'message', blocks: threadCompletionBlocks({ focus: 'pcb', sessionId: 'recSession', question: dialogue.completion[0] }) }, completionThreadFirmware: { type: 'message', blocks: threadCompletionBlocks({ focus: 'software', sessionId: 'recSession', question: dialogue.completion[1] }) }, completionThreadSaving: { type: 'message', blocks: threadLoadingBlocks(dialogue.saving[0]) }, completionThreadSaved: { type: 'message', blocks: threadCompletionSavedBlocks({ focus: 'pcb' }) }, attachLapse: lapseAttachmentModal({ session: exampleSession, lapseTimelapses: [{ id: 'lapse-1', name: 'motor driver', duration: 600, visibility: 'UNLISTED' }] }), completedPublic: { type: 'home', blocks: publicSessionBlocks({ slackId: 'U123', robotName: 'Little Explorer', focus: 'pcb', goal: 'Design the motor controller circuit.', sessionStatus: 'Completed', sessionId: 'recSession' }) },
   progress: progressModal(exampleState(), { recent: [{ ...exampleSession, fields: { ...exampleSession.fields, Progress: 'Finished the motor controller schematic.', 'Finished At': '2026-01-01T00:00:00Z' } }] }), workHistory: workHistoryModal([{ ...exampleSession, fields: { ...exampleSession.fields, Progress: 'Finished the motor controller schematic.', 'Finished At': '2026-01-01T00:00:00Z' } }]), settings: settingsModal(exampleState({ user: { fields: { 'Hack Club ID': '1', 'Hackatime Token': 'token', 'Lapse Token': 'token' } } })), tracking: trackingModal({ id: 'recProject', fields: { 'Hackatime Projects': '["robot-firmware"]' } }), submission: submissionModal({ filloutUrl: 'https://example.com/submit', guideUrls: previewGuides }), underReview: missionControlModal(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', Status: 'Under review' } } })), changesRequested: missionControlModal(exampleState({ project: { fields: { 'Project Name': 'Little Explorer', Status: 'Changes requested', 'Reviewer Feedback': 'Please include the ROS 2 package.' } } })),

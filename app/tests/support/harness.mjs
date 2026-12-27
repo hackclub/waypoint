@@ -20,6 +20,8 @@ export async function startHarness(env = {}) {
   const airtablePaths = [];
   // Refusals Airtable gives before it starts answering normally again.
   const airtableRefusals = [];
+  // Lapse API requests turned away with a 429 before reaching Lapse itself.
+  const lapse = { refusals: 0, requests: 0 };
   // How Airtable formulas see a linked participant: its table's primary field.
   const airtable = { primaryField: 'Slack ID' };
   // OAuth code -> the profile each provider returns for that account.
@@ -61,6 +63,10 @@ export async function startHarness(env = {}) {
       const { status = 200, headers = {}, ...reply } = (typeof configured === 'function' ? configured(call.body) : configured) || {};
       for (const [name, value] of Object.entries(headers)) response.setHeader(name, value);
       return json(response, { ok: true, ts: `${Date.now() / 1000}`, channel: 'C1', view: { id: 'V1' }, messages: [], ...reply }, status);
+    }
+    if (host === 'lapse.test') {
+      lapse.requests += 1;
+      if (lapse.refusals > 0) { lapse.refusals -= 1; response.writeHead(429, { 'Content-Type': 'text/html' }); return response.end('<html>checkpoint</html>'); }
     }
     if (path.endsWith('token')) return json(response, { access_token: new URLSearchParams(raw).get('code') });
     const account = accounts[token] || {};
@@ -107,5 +113,5 @@ export async function startHarness(env = {}) {
   const slackPost = (path, body, { secret = signingSecret, timestamp = Math.floor(Date.now() / 1000) } = {}) => fetch(`${base}${path}`, { method: 'POST', headers: { 'x-slack-request-timestamp': String(timestamp), 'x-slack-signature': `v0=${hmac(secret, `v0:${timestamp}:${body}`)}` }, body });
   const interact = async (payload) => { const response = await slackPost('/slack/interactions', new URLSearchParams({ payload: JSON.stringify(payload) }).toString()); await new Promise((resolve) => setTimeout(resolve, 250)); return response; };
   const stop = async () => { if (server.exitCode === null && server.signalCode === null) { const exited = once(server, 'exit'); server.kill(); await exited; } mock.close(); mock.closeAllConnections(); };
-  return { base, server, tables, table, seed, accounts, slackCalls, slackReplies, airtablePaths, airtableRefusals, airtable, rawRequest, alive, slackPost, interact, stop, log: () => output };
+  return { base, server, tables, table, seed, accounts, slackCalls, slackReplies, airtablePaths, airtableRefusals, airtable, lapse, rawRequest, alive, slackPost, interact, stop, log: () => output };
 }

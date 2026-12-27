@@ -190,17 +190,31 @@ function oauthFailureDetail(payload) {
   }
 }
 
+// A 429 means the provider turned the request away without using it, so a
+// sign-in code is still good. Try again briefly while the person's page loads.
+const refusedRetryMs = [1500, 3000];
+async function providerFetch(url, options = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(15_000) });
+    if (response.status !== 429 || attempt >= refusedRetryMs.length) return response;
+    const wait = Math.max(refusedRetryMs[attempt], (Number(response.headers.get('retry-after')) || 0) * 1000);
+    if (wait > 5000) return response;
+    await response.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+}
+
 async function oauthToken(provider, url, params) {
   if (!url) throw new Error(`${provider} OAuth token endpoint is not configured.`);
   let response;
   try {
-    response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params), signal: AbortSignal.timeout(15_000) });
+    response = await providerFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params) });
   } catch (error) {
     throw new Error(`${provider} OAuth token request failed: ${error.message}`);
   }
   if (!response.ok) {
     const detail = oauthFailureDetail(await response.text());
-    throw new Error(`${provider} OAuth token exchange failed (${response.status})${detail ? `: ${detail}` : ''}`);
+    throw Object.assign(new Error(`${provider} OAuth token exchange failed (${response.status})${detail ? `: ${detail}` : ''}`), { status: response.status });
   }
   return response.json();
 }
@@ -231,12 +245,15 @@ function refuseMismatchedAccount(response, provider, reason) {
 const connectionFailed = (response, provider) => (error) => {
   console.error(`${provider} connection failed`, error);
   if (response.headersSent) return response.destroy();
-  return send(response, 502, connectedPage(`${provider} could not connect just now. Return to Slack and try connecting it again.`), { 'Content-Type': 'text/html; charset=utf-8' });
+  const message = error.status === 429
+    ? `${provider} is turning Waypoint away right now, so it could not connect. This is not a problem with your account. Wait a few minutes, then run /waypoint in Slack and try again.`
+    : `${provider} could not connect just now. Return to Slack and try connecting it again.`;
+  return send(response, 502, connectedPage(message), { 'Content-Type': 'text/html; charset=utf-8' });
 };
 
 async function providerProfile(provider, url, accessToken) {
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(15_000) });
-  if (!response.ok) throw new Error(`${provider} profile request failed (${response.status})`);
+  const response = await providerFetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  if (!response.ok) throw Object.assign(new Error(`${provider} profile request failed (${response.status})`), { status: response.status });
   return response.json();
 }
 
@@ -727,6 +744,7 @@ async function handleAction(body) {
     const [operation, provider] = String(actionValue || '').split(':');
     if (!['auth', 'hackatime', 'lapse'].includes(provider)) return;
     const connected = provider === 'auth' ? Boolean(field(user, 'Hack Club ID')) : provider === 'hackatime' ? Boolean(field(user, 'Hackatime Token')) : Boolean(field(user, 'Lapse Token'));
+    if (operation === 'connect' && provider === 'lapse' && inModal(body)) return replaceModal(body, accountModal({ provider, connected, connectUrl: accountUrls(body.user.id).lapse, tried: true }));
     if (operation === 'disconnect') return replaceModal(body, accountModal({ provider, connected, connectUrl: accountUrls(body.user.id)[provider] }));
     return undefined;
   }
@@ -753,7 +771,14 @@ async function handleAction(body) {
   switch (actionId) {
     case 'wp_connect_auth': return openConnectLink(body, 'auth');
     case 'wp_connect_hackatime': return openConnectLink(body, 'hackatime');
-    case 'wp_connect_lapse': return openConnectLink(body, 'lapse');
+    case 'wp_connect_lapse':
+      if (inModal(body)) return replaceModal(body, accountModal({ provider: 'lapse', connected: Boolean(field(user, 'Lapse Token')), connectUrl: accountUrls(body.user.id).lapse, tried: true }));
+      return openConnectLink(body, 'lapse');
+    // The browser is already on its way to Lapse. Leave the way back in Slack; a
+    // successful connection replaces this menu with the next step.
+    case 'wp_open_needs_lapse':
+      if (participantState.stage !== 'NEEDS_LAPSE' || !inModal(body)) return;
+      return replaceModal(body, onboardingModal(participantState, { connectUrls: { lapse: connectionUrl('lapse', body.user.id) }, guidesUrl: config.guidesUrl, lapseTried: true }));
     case 'wp_create_project':
       if (participantState.stage !== 'NEEDS_PROJECT') return showNotice(body, { title: 'Finish setup first', text: 'connect Hack Club, Hackatime, and Lapse before naming your robot.' });
       return replaceModal(body, projectModal());
@@ -1115,7 +1140,7 @@ async function handleHackatimeCallback(url, response) {
 }
 
 // Lapse's approval page keeps its own errors, so say how to try again.
-const lapseRetryPage = (response) => send(response, 400, connectedPage(`Lapse did not finish connecting. <a style="color:#f0b323" href="${config.lapseSignInUrl}">Sign in to Lapse again</a>, then return to Slack, run /waypoint, and try connecting it once more.`), { 'Content-Type': 'text/html; charset=utf-8' });
+const lapseRetryPage = (response) => send(response, 400, connectedPage(`Lapse did not finish connecting. Return to Slack, run /waypoint, and try again. If Lapse keeps showing an error, <a style="color:#f0b323" href="${config.lapseUrl}">open Lapse</a> and sign out first.`), { 'Content-Type': 'text/html; charset=utf-8' });
 
 async function handleLapseConnect(url, response) {
   const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
