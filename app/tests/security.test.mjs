@@ -186,6 +186,30 @@ test('Lapse sign-in does not reveal its PKCE verifier in the public URL', async 
   for (const visible of Object.values(payload)) assert.notEqual(createHash('sha256').update(String(visible)).digest('base64url'), location.searchParams.get('code_challenge'));
 });
 
+test('each Lapse click starts its own attempt that completes, and cannot renew the link', async () => {
+  const state = link('lapse', 'UATTACKER', { nonce: 'n' });
+  const start = async (value) => get(`/lapse/connect?state=${encodeURIComponent(value)}`);
+  const attempts = [];
+  for (let click = 0; click < 2; click += 1) attempts.push(new URL((await start(state)).headers.get('location')).searchParams);
+  assert.notEqual(attempts[0].get('state'), attempts[1].get('state'));
+  assert.notEqual(attempts[0].get('code_challenge'), attempts[1].get('code_challenge'));
+  assert.equal((await start(attempts[0].get('state'))).status, 400);
+  assert.equal((await callback('lapse', attempts[1].get('state'), 'victim')).status, 403);
+  assert.equal(user('recAttacker')['Lapse Token'], undefined);
+  assert.equal((await callback('lapse', attempts[1].get('state'), 'attacker')).status, 200);
+  assert.ok(user('recAttacker')['Lapse Token'].startsWith('v1.'));
+});
+test('a Lapse attempt nearly out of time gets a full one when clicked, and a dead one explains how to retry', async () => {
+  const nearlyOver = signedToken(appSecret, { type: 'lapse', slackId: 'UATTACKER', nonce: 'n' }, 5);
+  const attempt = new URL((await get(`/lapse/connect?state=${encodeURIComponent(nearlyOver)}`)).headers.get('location')).searchParams.get('state');
+  assert.ok(JSON.parse(Buffer.from(attempt.split('.')[0], 'base64url')).exp > Date.now() / 1000 + 500);
+  const expired = signedToken(appSecret, { type: 'lapse', slackId: 'UATTACKER', nonce: 'n' }, -5);
+  for (const pathname of [`/lapse/connect?state=${encodeURIComponent(expired)}`, `/lapse/callback?error=upstream_access_denied&state=${encodeURIComponent(attempt)}`]) {
+    const response = await get(pathname);
+    assert.equal(response.status, 400); assert.match(await response.text(), /auth\?force=1.*run \/waypoint/);
+  }
+});
+
 // --- Administrators acting as a participant. ---
 const EVENTS = 'Waypoint Events';
 const events = (type) => [...app.table(EVENTS).values()].map((row) => row.fields).filter((row) => row.Type === type);

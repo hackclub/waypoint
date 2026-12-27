@@ -1114,17 +1114,26 @@ async function handleHackatimeCallback(url, response) {
   return send(response, 200, connectedPage('Hackatime is connected. Return to Slack to name your robot or open Your Waypoint. You can link detected code projects later in Settings.'), { 'Content-Type': 'text/html; charset=utf-8' });
 }
 
+// Lapse's approval page keeps its own errors, so say how to try again.
+const lapseRetryPage = (response) => send(response, 400, connectedPage(`Lapse did not finish connecting. <a style="color:#f0b323" href="${config.lapseSignInUrl}">Sign in to Lapse again</a>, then return to Slack, run /waypoint, and try connecting it once more.`), { 'Content-Type': 'text/html; charset=utf-8' });
+
 async function handleLapseConnect(url, response) {
   const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
-  if (!state || state.type !== 'lapse' || !state.nonce || !integrationStatus().lapse) return send(response, 400, 'This Lapse connection link is invalid, expired, or not configured.');
+  if (!integrationStatus().lapse) return send(response, 400, 'Lapse is not configured.');
+  if (!state || state.type !== 'lapse' || !state.nonce) return lapseRetryPage(response);
+  // Start the time limit when the link is used, not when the menu was drawn, and
+  // give every attempt its own verifier. The separate type cannot be exchanged
+  // here for another one, so a link cannot be renewed forever.
+  const nonce = crypto.randomBytes(32).toString('base64url');
+  const attempt = signedToken(config.appSecret, { type: 'lapse_attempt', slackId: state.slackId, nonce }, 10 * 60);
   const authorizeUrl = new URL(`${config.lapse.apiUrl}/auth/authorize`);
   authorizeUrl.search = new URLSearchParams({
     client_id: config.lapse.clientId,
     redirect_uri: absolute('/lapse/callback'),
     response_type: 'code',
     scope: 'timelapse:read user:read',
-    state: url.searchParams.get('state'),
-    code_challenge: crypto.createHash('sha256').update(lapseCodeVerifier(state.nonce)).digest('base64url'),
+    state: attempt,
+    code_challenge: crypto.createHash('sha256').update(lapseCodeVerifier(nonce)).digest('base64url'),
     code_challenge_method: 'S256',
   }).toString();
   return send(response, 302, '', { Location: authorizeUrl.toString() });
@@ -1132,7 +1141,8 @@ async function handleLapseConnect(url, response) {
 
 async function handleLapseCallback(url, response) {
   const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
-  if (!state || state.type !== 'lapse' || !state.nonce || !url.searchParams.get('code')) return send(response, 400, 'Lapse authorization was not completed.');
+  // 'lapse' covers attempts already under way when this version was deployed.
+  if (!state || !['lapse_attempt', 'lapse'].includes(state.type) || !state.nonce || !url.searchParams.get('code')) return lapseRetryPage(response);
   const token = await oauthToken('Lapse', `${config.lapse.apiUrl}/auth/token`, {
     grant_type: 'authorization_code',
     code: url.searchParams.get('code'),

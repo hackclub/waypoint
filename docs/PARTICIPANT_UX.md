@@ -14,6 +14,8 @@ When a build is active, replace stage selection with the current category, goal,
 
 Category forms have a native title, one ROSie greeting, the stable goal label “what are you working on today?”, category-specific example text, concise public-sharing notice, relevant provider guidance, direct provider/guide links, and a functional Back action.
 
+Lapse shows its own approval errors, and Waypoint is never told about them. The Lapse setup step and the Lapse account screen in Settings therefore include a **Sign in to Lapse again** link and tell the participant to try connecting once more. Each Connect Lapse click starts a new ten-minute attempt.
+
 Finishing a build is thread-native. Finish building posts a temporary ROSie reply in the existing public build thread, then edits it into a question. The owner's next normal reply is their public build update. PCB and Chassis prompts also offer a private Attach Lapse button; the written update and private recording may arrive in either order. Firmware completes from the written reply and refreshes the full linked Hackatime total. ROSie edits its one prompt through loading, waiting, error, and celebration states rather than reposting the participant's message.
 
 Progress is source-oriented: total first, then PCB/Lapse, Chassis/Lapse, and Firmware/Hackatime. Submission explains the three deliverables, links requirements directly, and accurately shows whether the official form is open or human review needs changes.

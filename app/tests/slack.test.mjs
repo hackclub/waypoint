@@ -79,6 +79,12 @@ test('an active modal submits Finish building from its native footer', () => {
   assert.equal(JSON.stringify(modal.blocks).includes('wp_finish_session'), false);
 });
 
+test('Lapse setup and settings offer a fresh Lapse sign-in, and other providers do not', () => {
+  const signIn = (view) => view.blocks.flatMap((block) => block.elements || []).find((element) => element.action_id === 'wp_open_lapse_sign_in');
+  for (const name of ['onboardingLapse', 'accountLapse']) assert.match(signIn(blockKitPreviews[name]).url, /\/auth\?force=1$/);
+  for (const name of ['onboardingAuth', 'onboardingHackatime', 'onboardingRobot']) assert.equal(signIn(blockKitPreviews[name]), undefined);
+});
+
 test('hardware flows open Lapse directly at its recording screen', () => {
   const view = categoryStartModal('pcb');
   const recording = view.blocks.flatMap((block) => block.elements || []).find((element) => element.action_id === 'wp_open_lapse');

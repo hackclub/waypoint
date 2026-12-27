@@ -20,6 +20,8 @@ export const config = {
   npsUrl: optional('NPS_FORM_URL'),
   lapseUrl,
   lapseRecordingUrl,
+  // Lapse's own way to start a fresh sign-in, even for someone already signed in.
+  lapseSignInUrl: new URL('auth?force=1', `${lapseUrl}/`).toString(),
   guidesUrl: optional('GUIDES_URL', 'https://waypoint.hackclub.com/guides/first-steps'),
   admins: new Set(optional('WAYPOINT_ADMIN_EMAILS').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean)),
   slack: {
