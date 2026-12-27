@@ -15,5 +15,12 @@
     "@vercel/speed-insights": "^2.1.1",
     "astro": "^7.5.3",
     "sharp": "^0.35.6"
+  },
+  "overrides": {
+    "svgo": {
+      "css-select": "^7.0.0",
+      "css-what": "^8.1.0",
+      "domutils": "^4.1.2"
+    }
   }
 }
