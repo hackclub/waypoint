@@ -636,6 +636,15 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
       /* Past the reference width, scale the capped sizes with the artwork.
          Each ratio is the 1580px size divided by 1580. */
       @media (min-width: 1581px) {
+        /* Sit the hill just above the foreground wave (about 87% down). The first value
+           eases the lift in from the reference width instead of jumping. */
+        .hero-art {
+          --hero-art-top: max(
+            calc((1580px - 100vw) * 0.6),
+            calc(var(--hero-viewport) * 0.87 - var(--hero-art-width) * 9 / 16 + var(--hero-basis) * 0.135)
+          );
+        }
+
         .hero-copy {
           width: 100%;
           transform: translate3d(0, calc(var(--hero-basis) * -0.076 + var(--hero-text-parallax)), 0);
