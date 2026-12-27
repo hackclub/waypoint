@@ -169,6 +169,15 @@ test('participant content is inert in the admin workspace', async () => {
   }
   const preview = await (await get('/admin/participants/recVictim/preview', { Cookie: session })).text(); assert.doesNotMatch(preview, /<img src=x|<script>alert/);
 });
+test('the ROSie preview renders the live menu without handing out sign-in links', async () => {
+  const { session } = await adminLogin('admin');
+  app.seed(USERS, 'recNewcomer', { 'Slack ID': 'UNEWCOMER', Name: 'Newcomer' });
+  const response = await get('/admin/participants/recNewcomer/preview', { Cookie: session }); const html = await response.text();
+  assert.equal(response.status, 200); assert.match(html, /class="sk-modal"/); assert.doesNotMatch(html, /state=/);
+  assert.match(response.headers.get('content-security-policy'), /default-src 'none'.*img-src https:\/\/emoji\.slack-edge\.com;/);
+  user('recNewcomer')['Program Status'] = 'Paused by administrator';
+  assert.match(await (await get('/admin/participants/recNewcomer/preview', { Cookie: session })).text(), /Waypoint access paused/);
+});
 test('Lapse sign-in does not reveal its PKCE verifier in the public URL', async () => {
   const state = link('lapse', 'UATTACKER', { nonce: 'public-nonce', codeVerifier: 'the-verifier' });
   const location = new URL((await get(`/lapse/connect?state=${encodeURIComponent(state)}`)).headers.get('location'));

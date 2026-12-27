@@ -21,6 +21,7 @@ oauth_config:
     bot:
       - chat:write
       - commands
+      - emoji:read
       - channels:history
       - channels:read
       - groups:history

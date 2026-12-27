@@ -10,7 +10,7 @@ every form includes a short-lived CSRF token.
 | Workspace | What it is for | Working actions |
 | --- | --- | --- |
 | Overview | Daily state and onboarding funnel | links to participants, review, and missing-public-post sessions |
-| Participants | Account/onboarding recovery | save internal notes, pause/restore, require Hackatime or Lapse reconnection, and inspect a read-only ROSie Block Kit preview |
+| Participants | Account/onboarding recovery | save internal notes, pause/restore, require Hackatime or Lapse reconnection, and view a read-only rendering of the participant's current `/waypoint` menu (custom emoji need the `emoji:read` Slack scope) |
 | Projects | Robot administration | edit details and milestones, refresh provider tracking, archive a project |
 | Scraps | Session/evidence administration | inspect private evidence, correct category/log metadata, evidence state, cancel active sessions, publish a definitely-missing public post |
 | Time audits | Source-separated measurements | inspect and refresh Hackatime, PCB Lapse, chassis Lapse, tracked, eligible, and approved totals |

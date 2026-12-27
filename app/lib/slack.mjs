@@ -44,6 +44,33 @@ export async function slackGet(method, params = {}) {
   return result;
 }
 
+// Image URLs for Waypoint's custom emoji, used only by the admin preview. Every
+// known name is present; the URL is '' when Slack cannot supply it (for example
+// before the app is reinstalled with emoji:read), so callers can show the name.
+const emojiHost = 'https://emoji.slack-edge.com';
+let emojiCache = { images: null, expires: 0 };
+export async function emojiImages() {
+  if (emojiCache.images && emojiCache.expires > Date.now()) return emojiCache.images;
+  let listed = {};
+  let ttl = 60 * 60_000;
+  let timer;
+  try {
+    const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Slack emoji.list timed out')), 5000); });
+    listed = (await Promise.race([slackGet('emoji.list'), timeout])).emoji || {};
+  } catch (error) {
+    console.error('Unable to load Slack emoji for the admin preview', error.message);
+    ttl = 60_000;
+  } finally { clearTimeout(timer); }
+  const resolve = (name, depth = 0) => {
+    const entry = Object.hasOwn(listed, name) ? String(listed[name]) : '';
+    if (entry.startsWith('alias:')) return depth < 5 ? resolve(entry.slice(6), depth + 1) : '';
+    return entry.startsWith(`${emojiHost}/`) ? entry : '';
+  };
+  const images = Object.fromEntries(Object.values(emoji).map((code) => code.slice(1, -1)).map((name) => [name, resolve(name)]));
+  emojiCache = { images, expires: Date.now() + ttl };
+  return images;
+}
+
 export function isWaypointChannel(channel) {
   const id = typeof channel === 'object' ? channel?.id : '';
   if (id && (id === config.slack.communityChannelId || config.slack.allowedChannelIds.has(id))) return true;

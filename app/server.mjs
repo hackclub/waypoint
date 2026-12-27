@@ -8,9 +8,10 @@ import crypto from 'node:crypto';
 import { config, integrationStatus } from './config.mjs';
 import { dialogue, pickDialogue } from './lib/copy.mjs';
 import { hmac, readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
-import { adminPage, escapeHtml } from './lib/html.mjs';
+import { previewPage } from './lib/block-kit-html.mjs';
+import { adminPage } from './lib/html.mjs';
 import { emoji } from './lib/emoji.mjs';
-import { accountModal, appHomeBlocks, button, categoryStartModal, escapeMrkdwn, isWaypointChannel, lapseAttachmentModal, linkAction, loadingModal, missionControlModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionStartedModal, settingsModal, slack, slackGet, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, value, waypointDashboard, workHistoryModal } from './lib/slack.mjs';
+import { accountModal, appHomeBlocks, button, categoryStartModal, emojiImages, escapeMrkdwn, isWaypointChannel, lapseAttachmentModal, linkAction, loadingModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionStartedModal, settingsModal, slack, slackGet, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, value, waypointDashboard, workHistoryModal } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
 import { getParticipantState } from './lib/participant-state.mjs';
@@ -72,11 +73,11 @@ const securityHeaders = {
 
 // Participant text is escaped, but admin pages hold PII: only our own nonce'd
 // script may run, and nothing on the page may load from or send to elsewhere.
-function sendAdminPage(response, html) {
+function sendAdminPage(response, html, { imageSource = '' } = {}) {
   const nonce = crypto.randomBytes(16).toString('base64');
   return send(response, 200, html.replaceAll('<script>', `<script nonce="${nonce}">`), {
     'Content-Type': 'text/html; charset=utf-8',
-    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';${imageSource && ` img-src ${imageSource};`} form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
   });
 }
 
@@ -250,7 +251,12 @@ async function sendWaypointWelcome(event) {
 }
 
 function viewForState(state, slackId) {
-  const connectUrls = config.appSecret ? { auth: connectionUrl('auth', slackId), hackatime: connectionUrl('hackatime', slackId), lapse: connectionUrl('lapse', slackId) } : {};
+  return menuView(state, config.appSecret ? { auth: connectionUrl('auth', slackId), hackatime: connectionUrl('hackatime', slackId), lapse: connectionUrl('lapse', slackId) } : {});
+}
+
+// Without connection URLs this is safe to show to someone other than the
+// participant: those URLs are signed and would link accounts as them.
+function menuView(state, connectUrls = {}) {
   if (state.stage === 'BLOCKED') return noticeModal({ title: 'Waypoint access paused', text: 'your Waypoint access is paused. please contact the program team for help.' });
   if (!['READY_TO_BUILD', 'ACTIVE_SESSION'].includes(state.stage)) return onboardingModal(state, { connectUrls, guidesUrl: config.guidesUrl });
   if (state.activeSession) state.activeSession = { ...state.activeSession, permalink: sessionPermalink(state.activeSession) };
@@ -1045,8 +1051,8 @@ async function handler(request, response) {
       const user = await store.getUser(decodeURIComponent(url.pathname.split('/')[3]));
       if (!user || String(field(user, 'Slack ID')).startsWith('admin:')) return send(response, 404, 'Participant not found');
       const state = await getParticipantState(field(user, 'Slack ID'));
-      const view = ['READY_TO_BUILD', 'ACTIVE_SESSION'].includes(state.stage) ? missionControlModal(state, { guidesUrl: config.guidesUrl, npsUrl: config.npsUrl }) : onboardingModal(state, { guidesUrl: config.guidesUrl });
-      return sendAdminPage(response, `<!doctype html><title>ROSie preview</title><pre>${escapeHtml(JSON.stringify(view, null, 2))}</pre>`);
+      const name = field(user, 'Name') || field(user, 'Email') || field(user, 'Slack ID');
+      return sendAdminPage(response, previewPage({ view: menuView(state), name, participantId: user.id, images: await emojiImages() }), { imageSource: 'https://emoji.slack-edge.com' });
     }
     if (request.method === 'POST' && /^\/admin\/projects\/[^/]+\/review$/.test(url.pathname)) {
       const admin = adminUser(request);
