@@ -79,9 +79,10 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
         --hero-mobile-art-top: clamp(10.5rem, 25vh, 14rem);
         --hero-mobile-art-width: 940px;
         --hero-mobile-art-height: 528.75px;
-        /* 1580px viewport * 118vw artwork width * 9 / 16. */
-        --hero-desktop-reference-art-height: 1048.725px;
-        --hero-desktop-art-height: 66.375vw;
+        /* Width the hero is composed against. It follows the viewport, but above the
+           1580px reference design it is also limited by height for ultrawide screens. */
+        --hero-basis: max(min(100vw, 1580px), min(100vw, calc(var(--hero-viewport) * 2.15)));
+        --hero-art-width: calc(var(--hero-basis) * 1.18);
         --hero-art-ground-offset: 0px;
         --hero-heidi-x: 11.05%;
         --hero-heidi-y: 30.97%;
@@ -243,7 +244,7 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
         bottom: auto;
         left: var(--hero-art-left);
         z-index: 1;
-        width: max(980px, 118vw);
+        width: max(980px, var(--hero-art-width));
         aspect-ratio: 16 / 9;
         transform: translate3d(var(--hero-art-translate-x), var(--hero-art-parallax), 0);
         will-change: transform;
@@ -627,7 +628,35 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
 
       @media (min-width: 1281px) {
         .hero-art {
-          --hero-art-top: min(0px, calc(var(--hero-desktop-reference-art-height) - var(--hero-desktop-art-height)));
+          /* Keep the bottom of the artwork behind the foreground on tall screens. */
+          --hero-art-top: max(0px, calc(var(--hero-viewport) - var(--hero-art-width) * 9 / 16));
+        }
+      }
+
+      /* Past the reference width, scale the capped sizes with the artwork.
+         Each ratio is the 1580px size divided by 1580. */
+      @media (min-width: 1581px) {
+        .hero-copy {
+          width: 100%;
+          transform: translate3d(0, calc(var(--hero-basis) * -0.076 + var(--hero-text-parallax)), 0);
+        }
+
+        .hero-title {
+          font-size: calc(var(--hero-basis) * 0.0496);
+        }
+
+        .hill-star {
+          top: min(10vh, calc(var(--hero-basis) * 0.0709));
+          right: calc(var(--hero-basis) * 0.1316);
+          width: calc(var(--hero-basis) * 0.0658);
+        }
+
+        .foreground-hill {
+          height: max(220px, 34vh);
+        }
+
+        .scroll-cue {
+          width: calc(var(--hero-basis) * 0.0367);
         }
       }
 

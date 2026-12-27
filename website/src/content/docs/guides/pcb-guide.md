@@ -184,10 +184,6 @@ Select the `Edge.Cuts` layer and draw the board outline around your parts. Use t
 Be intentional in your part placements, and dont be afraid to move things around as you work on your design! For example, I have LEDs on my PCB facing downwards to provide my robot with underglow lighting!
 :::
 
-:::note[Using the SK6812 MINI-E LEDs?]
-Use the `WaypointCarePackage:SK6812MINI_E_CORRECTED` footprint. The LED shines through the hole in the board.
-:::
-
 ### Check The Fit In 3D
 
 Before routing, check that the parts physically fit together.
