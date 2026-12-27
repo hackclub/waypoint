@@ -6,7 +6,7 @@ const focuses = ['pcb', 'chassis', 'software'];
 // A stage starts only after Slack has accepted its public build post. Older
 // records predate that state machine, so their saved category time is a safe
 // backfill signal: it was only written after a real provider sync.
-function stageProgress(project, sessions) {
+export function stageProgress(project, sessions) {
   const startedAt = Object.fromEntries(focuses.map((focus) => [focus, null]));
   for (const session of sessions) {
     const focus = String(field(session, 'Focus')).toLowerCase();
