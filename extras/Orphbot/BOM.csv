@@ -1,0 +1,21 @@
+Part,Quantity,Used for
+Raspberry Pi Zero 2W Compatible Board,1,Main computer that runs ROS 2
+8GB SD Card,1,Storage for the Raspberry Pi
+TT Geared DC Motor,4,Drive motors
+DRV8833 Dual Motor Driver Module,2,Drives two motors each
+MPU-6050 6-Axis IMU Module,1,Motion and heading
+DROK 5V Mini Buck Converter (with EN),1,Turns battery power into 5V
+Micro Servo (SG92R),1,Raises and lowers the forks
+0.96 in. 128x64 I2C OLED (SSD1306),1,Display
+SK6812 MINI-E RGB LED,6,Lighting
+AOD417 P-Channel MOSFET (TO-252),1,Reverse polarity protection
+7x7 mm Latching DPDT Push Switch,1,Power switch
+2-Pin 5.08 mm Screw Terminal (KF301),4,Motor connections
+"DC Barrel Jack, 2.0 mm Pin, Right Angle",1,Battery input
+"1x20 Female Header, 2.54 mm",3,Cut to size as sockets for the modules
+"2x20 Male Header, 2.54 mm",1,Raspberry Pi pins
+"1x20 Male Pin Header, 2.54 mm",1,Cut to 1x10 for the breakout pins
+"""9V"" 2S Rechargeable Battery",1,Power
+9V Battery Clip with 5.5x2.1 mm Plug,1,Connects the battery to the barrel jack
+M3x8 Socket Head Screw,8,Two for the PCB and six for the case
+M3x5x4 Heat-Set Insert,8,Threads for the screws

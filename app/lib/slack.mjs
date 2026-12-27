@@ -1,6 +1,7 @@
 import { config } from '../config.mjs';
 import { dialogue, pick, pickDialogue, rosieCopy } from './copy.mjs';
 import { emoji, withEmoji } from './emoji.mjs';
+import { capturePrivateSlackCall } from './impersonation.mjs';
 
 const slackApi = 'https://slack.com/api';
 const limit = (text, max = 3000) => String(text || '').slice(0, max);
@@ -25,6 +26,8 @@ const titleCase = (value) => String(value || 'work').replace(/^./, (letter) => l
 export const duration = (seconds) => { const minutes = Math.max(0, Math.round(Number(seconds || 0) / 60)); return minutes === 0 ? '0h' : `${Math.floor(minutes / 60)}h ${minutes % 60}m`; };
 
 export async function slack(method, body) {
+  const captured = capturePrivateSlackCall(method, body);
+  if (captured) return captured;
   if (!config.slack.botToken) throw new Error('SLACK_BOT_TOKEN is not configured');
   const response = await fetch(`${slackApi}/${method}`, { method: 'POST', headers: { Authorization: `Bearer ${config.slack.botToken}`, 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(body) });
   const result = await response.json();

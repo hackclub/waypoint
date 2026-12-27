@@ -8,9 +8,10 @@ import crypto from 'node:crypto';
 import { config, integrationStatus } from './config.mjs';
 import { dialogue, pickDialogue } from './lib/copy.mjs';
 import { hmac, readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
-import { previewPage } from './lib/block-kit-html.mjs';
+import { actingPage } from './lib/block-kit-html.mjs';
 import { adminPage } from './lib/html.mjs';
 import { emoji } from './lib/emoji.mjs';
+import { actAs, actingAdmin, currentView, findActingSession, pressedAction, readInputs, showView, startActingSession } from './lib/impersonation.mjs';
 import { accountModal, appHomeBlocks, button, categoryStartModal, emojiImages, escapeMrkdwn, isWaypointChannel, lapseAttachmentModal, linkAction, loadingModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionStartedModal, settingsModal, slack, slackGet, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, value, waypointDashboard, workHistoryModal } from './lib/slack.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
@@ -22,7 +23,7 @@ const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 // Keep a short-lived view reference so the visible private menu can advance
 // immediately after a successful account connection.
 const openParticipantViews = new Map();
-const rememberParticipantView = (slackId, viewId) => { if (slackId && viewId) openParticipantViews.set(slackId, { viewId, expiresAt: Date.now() + 15 * 60_000 }); };
+const rememberParticipantView = (slackId, viewId) => { if (!actingAdmin() && slackId && viewId) openParticipantViews.set(slackId, { viewId, expiresAt: Date.now() + 15 * 60_000 }); };
 const participantStateCache = new Map();
 // A completion modal can make several external-select requests while someone
 // types. Fetch the participant's Lapse library and existing claims once, then
@@ -227,6 +228,9 @@ async function providerProfile(provider, url, accessToken) {
 const lapseCodeVerifier = (nonce) => hmac(config.appSecret, `lapse-pkce:${nonce}`);
 
 function connectionUrl(kind, slackId) {
+  // These links are signed for the participant. An administrator acting as them
+  // must never receive one.
+  if (actingAdmin()) return '';
   const state = signedToken(config.appSecret, { type: kind, slackId, ...(kind === 'lapse' && { nonce: crypto.randomBytes(32).toString('base64url') }) }, 10 * 60);
   return kind === 'auth' ? authUrl(state) : kind === 'hackatime' ? hackatimeUrl(state) : absolute(`/lapse/connect?state=${encodeURIComponent(state)}`);
 }
@@ -266,7 +270,7 @@ function menuView(state, connectUrls = {}) {
 async function refreshSurface(slackId, viewId = '') {
   const state = await getCachedParticipantState(slackId, { fresh: true });
   const view = viewForState(state, slackId);
-  const remembered = openParticipantViews.get(slackId);
+  const remembered = actingAdmin() ? null : openParticipantViews.get(slackId);
   const target = viewId || (remembered?.expiresAt > Date.now() ? remembered.viewId : '');
   if (target) await slack('views.update', { view_id: target, view });
   if (target) rememberParticipantView(slackId, target);
@@ -420,16 +424,17 @@ async function updateCompletionThread(session, blocks, text = 'Waypoint build co
   await slack('chat.update', { channel, ts, text, blocks });
 }
 
+const completionWaitingBlocks = (session, error = '') => threadCompletionBlocks({
+  focus: String(field(session, 'Focus')).toLowerCase(),
+  sessionId: session.id,
+  question: completionQuestion(session),
+  hasUpdate: Boolean(field(session, 'Completion Reply TS')),
+  hasLapse: Boolean(field(session, 'Lapse Timelapse ID')),
+  error,
+});
+
 async function renderCompletionWaiting(session, error = '') {
-  const focus = String(field(session, 'Focus')).toLowerCase();
-  return updateCompletionThread(session, threadCompletionBlocks({
-    focus,
-    sessionId: session.id,
-    question: completionQuestion(session),
-    hasUpdate: Boolean(field(session, 'Completion Reply TS')),
-    hasLapse: Boolean(field(session, 'Lapse Timelapse ID')),
-    error,
-  }), 'Reply in this thread to finish your Waypoint build.');
+  return updateCompletionThread(session, completionWaitingBlocks(session, error), 'Reply in this thread to finish your Waypoint build.');
 }
 
 async function completeThreadSession(sessionId) {
@@ -887,6 +892,151 @@ async function publishHome(slackId) {
   await slack('views.publish', { user_id: slackId, view: { type: 'home', blocks: appHomeBlocks(state) } });
 }
 
+// Options for Slack's searchable selects, also used by the acting page.
+async function suggestionOptions(body) {
+  const participant = await getParticipantState(body.user.id);
+  const query = String(body.value || '').toLowerCase();
+  if (body.block_id === 'lapse') {
+    const { timelapses: all, claimed } = await lapsePickerData(participant.user);
+    const options = [];
+    for (const item of all.filter((item) => store.canAttachLapseTimelapse(item) && String(item.name || '').toLowerCase().includes(query)).sort((a, b) => store.lapseCreatedAtMs(b.createdAt) - store.lapseCreatedAtMs(a.createdAt))) {
+      if (claimed.has(String(item.id))) continue;
+      const processing = item.playbackUrl ? '' : ' · processing';
+      options.push({ text: { type: 'plain_text', text: `${item.name || 'Untitled Lapse'} · ${new Date(store.lapseCreatedAtMs(item.createdAt)).toLocaleDateString()} · ${Math.round(Number(item.duration || 0) / 60)}m · ${String(item.visibility || 'UNLISTED').toLowerCase()}${processing}`.slice(0, 75), emoji: true }, value: item.id });
+      if (options.length === 100) break;
+    }
+    if (!options.length) {
+      const hasPublished = all.some((item) => store.canAttachLapseTimelapse(item));
+      const message = !hasPublished
+        ? 'No published Lapse recordings yet; publish one, then search again.'
+        : 'No available Lapse recording matches; it may already be used.';
+      options.push({ text: { type: 'plain_text', text: message.slice(0, 75), emoji: true }, value: '__no_lapse_recording__' });
+    }
+    return options;
+  }
+  const all = participant.user ? await store.hackatimeProjectsForUser(participant.user) : [];
+  const options = all.filter((item) => String(item.name).toLowerCase().includes(query)).slice(0, 100).map((item) => ({ text: { type: 'plain_text', text: `${item.name} · ${Math.round(Number(item.total_seconds || 0) / 60)}m${item.archived ? ' · archived' : ''}`.slice(0, 75), emoji: true }, value: item.name }));
+  return options;
+}
+
+// --- Administrators acting as a participant ---------------------------------
+
+async function showActingHome(session) {
+  participantStateCache.delete(session.slackId);
+  const state = await getParticipantState(session.slackId);
+  showView(session, viewForState(state, session.slackId), { replaceAll: true });
+}
+
+// Searchable selects have no browser equivalent, so offer every match up front.
+async function loadExternalOptions(session) {
+  for (const block of currentView(session)?.view.blocks || []) {
+    const element = block.element;
+    if (block.type !== 'input' || !element?.type.includes('external')) continue;
+    const found = await suggestionOptions({ user: { id: session.slackId }, block_id: block.block_id }).catch((error) => { console.error('Unable to load options for an acting administrator', error.message); session.notices.push({ text: 'I could not load the choices for this form. The account may need to be reconnected.' }); return []; });
+    const known = new Set(found.map((option) => option.value));
+    element.options = [...found, ...(element.initial_options || []).filter((option) => !known.has(option.value))];
+    element.type = element.type.replace('external', 'static');
+  }
+}
+
+async function actingThread(session) {
+  const { activeSession } = await getParticipantState(session.slackId);
+  return activeSession && activeSessionStatus(activeSession) && field(activeSession, 'Completion Prompt TS') ? { session: activeSession, blocks: completionWaitingBlocks(activeSession) } : null;
+}
+
+async function performActing(session, params) {
+  const press = String(params.get('press') || '');
+  const entry = currentView(session);
+  const body = { user: { id: session.slackId }, trigger_id: 'admin', ...(entry && { view: { ...entry.view, id: entry.id, type: 'modal' } }) };
+  const audit = (action) => store.recordEvent({ type: 'admin_acted_as_participant', slackId: `admin:${session.adminId}`, metadata: { participantSlackId: session.slackId, action } });
+  session.errors = {}; session.draft = null;
+
+  if (press === 'close') { session.stack.pop(); return; }
+  if (press === 'reply') {
+    const text = String(params.get('reply') || '').trim();
+    const thread = await actingThread(session);
+    if (!thread || !text) { session.notices.push({ text: text ? 'That build is no longer waiting for an update.' : 'Write the update first.' }); return; }
+    await audit('thread_reply');
+    await handleThreadMessage({ user: session.slackId, channel: field(thread.session, 'Slack Channel ID'), thread_ts: field(thread.session, 'Slack Message TS'), text, ts: (Date.now() / 1000).toFixed(6) });
+    session.stack = [];
+    return;
+  }
+  if (press.startsWith('thread:')) {
+    const action = pressedAction((await actingThread(session))?.blocks, press.slice(7));
+    if (!action) return;
+    await audit(action.action_id);
+    // A thread button is outside any menu, so it opens a new one.
+    await handleAction({ user: body.user, trigger_id: body.trigger_id, channel: {}, actions: [action] });
+    return;
+  }
+  if (!entry) return;
+  if (press.startsWith('view:')) {
+    const action = pressedAction(entry.view.blocks, press.slice(5));
+    if (!action) return;
+    if (action.action_id === 'wp_account_menu' && String(action.selected_option.value).startsWith('connect:')) { session.notices.push({ text: 'Only the participant can connect an account, from their own Slack.' }); return; }
+    await audit(action.selected_option ? `${action.action_id}:${action.selected_option.value}` : action.action_id);
+    await handleAction({ ...body, view: { ...body.view, state: { values: readInputs(entry.view, params).values } }, actions: [action] });
+    return;
+  }
+  if (press !== 'submit' || !entry.view.submit) return;
+  if (entry.view.submit.text === 'Back') { session.stack = []; return; }
+  const { values, errors } = readInputs(entry.view, params, { requireAll: true });
+  const submission = { ...body, view: { ...body.view, state: { values } } };
+  const problems = { ...(Object.keys(errors).length ? {} : viewErrors(submission)), ...errors };
+  if (Object.keys(problems).length) { session.errors = problems; session.draft = values; return; }
+  await audit(`submit:${entry.view.callback_id}`);
+  await handleView(submission);
+  // Slack closes the menu after these; every other form updates in place.
+  if (['wp_attach_lapse', 'wp_start_session', 'wp_mission_control'].includes(entry.view.callback_id)) session.stack = [];
+}
+
+async function handleActing(request, response, admin, url) {
+  const participantId = decodeURIComponent(url.pathname.split('/')[3]);
+  const user = await store.getUser(participantId);
+  const slackId = field(user, 'Slack ID');
+  if (!slackId || String(slackId).startsWith('admin:')) return send(response, 404, 'Participant not found');
+  const owner = { adminId: admin.userId, participantId };
+
+  if (request.method === 'POST') {
+    const params = new URLSearchParams(await rawBody(request));
+    if (!validAdminCsrf(admin, params.get('csrf'))) return send(response, 403, 'Forbidden');
+    const back = (id = '') => send(response, 302, '', { Location: `/admin/participants/${encodeURIComponent(participantId)}/preview${id && `?s=${id}`}` });
+    const session = findActingSession(params.get('s'), owner);
+    if (!session) return back();
+    // A double click or a stale tab must not repeat an action on a new screen.
+    if (session.busy || params.get('revision') !== String(session.revision)) { session.notices.push({ text: 'That screen was out of date, so nothing was done. This is the current one.' }); return back(session.id); }
+    session.busy = true; session.revision += 1;
+    try {
+      participantStateCache.delete(slackId);
+      session.work = actAs(session, () => performActing(session, params));
+      await session.work;
+    } catch (error) {
+      console.error('Administrator action as participant failed', error);
+      session.notices.push({ text: `That did not finish: ${escapeMrkdwn(error.message)}` });
+    } finally { session.busy = false; participantStateCache.delete(slackId); }
+    return back(session.id);
+  }
+
+  let session = findActingSession(url.searchParams.get('s'), owner);
+  // Never draw a half-finished screen while an earlier click is still working.
+  await session?.work?.catch(() => undefined);
+  if (!session) {
+    session = startActingSession({ ...owner, slackId });
+    await store.recordEvent({ type: 'admin_opened_participant_menu', slackId: `admin:${admin.userId}`, metadata: { participantSlackId: slackId } });
+  }
+  const thread = await actAs(session, async () => {
+    if (!currentView(session)) await showActingHome(session);
+    await loadExternalOptions(session);
+    return actingThread(session);
+  });
+  const notices = session.notices.splice(0);
+  return sendAdminPage(response, actingPage({
+    view: currentView(session).view, nested: session.stack.length > 1, thread: thread?.blocks, canReply: Boolean(thread) && !field(thread.session, 'Completion Reply TS'),
+    notices, errors: session.errors, draft: session.draft, name: field(user, 'Name') || field(user, 'Email') || slackId, participantId,
+    form: { s: session.id, revision: session.revision, csrf: adminCsrf(admin.userId) }, images: await emojiImages(),
+  }), { imageSource: 'https://emoji.slack-edge.com' });
+}
+
 async function handleAuthCallback(request, url, response) {
   const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
   const startedElsewhere = state && state.type !== 'auth' && !(state.browser && secureEqual(cookie(request, loginCookie), state.browser));
@@ -1045,14 +1195,10 @@ async function handler(request, response) {
         integrations: integrationStatus(),
       }));
     }
-    if (request.method === 'GET' && /^\/admin\/participants\/[^/]+\/preview$/.test(url.pathname)) {
+    if (['GET', 'POST'].includes(request.method) && /^\/admin\/participants\/[^/]+\/preview$/.test(url.pathname)) {
       const admin = adminUser(request);
       if (!admin) return send(response, 302, '', { Location: '/auth/login' });
-      const user = await store.getUser(decodeURIComponent(url.pathname.split('/')[3]));
-      if (!user || String(field(user, 'Slack ID')).startsWith('admin:')) return send(response, 404, 'Participant not found');
-      const state = await getParticipantState(field(user, 'Slack ID'));
-      const name = field(user, 'Name') || field(user, 'Email') || field(user, 'Slack ID');
-      return sendAdminPage(response, previewPage({ view: menuView(state), name, participantId: user.id, images: await emojiImages() }), { imageSource: 'https://emoji.slack-edge.com' });
+      return await handleActing(request, response, admin, url);
     }
     if (request.method === 'POST' && /^\/admin\/projects\/[^/]+\/review$/.test(url.pathname)) {
       const admin = adminUser(request);
@@ -1158,29 +1304,7 @@ async function handler(request, response) {
         const body = JSON.parse(form(raw).payload || '{}');
         if (body.type === 'block_suggestion') {
           try {
-            const participant = await getParticipantState(body.user.id);
-            const query = String(body.value || '').toLowerCase();
-            if (body.block_id === 'lapse') {
-              const { timelapses: all, claimed } = await lapsePickerData(participant.user);
-              const options = [];
-              for (const item of all.filter((item) => store.canAttachLapseTimelapse(item) && String(item.name || '').toLowerCase().includes(query)).sort((a, b) => store.lapseCreatedAtMs(b.createdAt) - store.lapseCreatedAtMs(a.createdAt))) {
-                if (claimed.has(String(item.id))) continue;
-                const processing = item.playbackUrl ? '' : ' · processing';
-                options.push({ text: { type: 'plain_text', text: `${item.name || 'Untitled Lapse'} · ${new Date(store.lapseCreatedAtMs(item.createdAt)).toLocaleDateString()} · ${Math.round(Number(item.duration || 0) / 60)}m · ${String(item.visibility || 'UNLISTED').toLowerCase()}${processing}`.slice(0, 75), emoji: true }, value: item.id });
-                if (options.length === 100) break;
-              }
-              if (!options.length) {
-                const hasPublished = all.some((item) => store.canAttachLapseTimelapse(item));
-                const message = !hasPublished
-                  ? 'No published Lapse recordings yet; publish one, then search again.'
-                  : 'No available Lapse recording matches; it may already be used.';
-                options.push({ text: { type: 'plain_text', text: message.slice(0, 75), emoji: true }, value: '__no_lapse_recording__' });
-              }
-              return json(response, 200, { options });
-            }
-            const all = participant.user ? await store.hackatimeProjectsForUser(participant.user) : [];
-            const options = all.filter((item) => String(item.name).toLowerCase().includes(query)).slice(0, 100).map((item) => ({ text: { type: 'plain_text', text: `${item.name} · ${Math.round(Number(item.total_seconds || 0) / 60)}m${item.archived ? ' · archived' : ''}`.slice(0, 75), emoji: true }, value: item.name }));
-            return json(response, 200, { options });
+            return json(response, 200, { options: await suggestionOptions(body) });
           } catch (error) {
             console.error('External select suggestion failed', error);
             const label = body.block_id === 'lapse' ? 'Lapse is unavailable. Reconnect it in Settings, then try again.' : 'Hackatime is unavailable. Reconnect it in Settings, then try again.';

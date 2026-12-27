@@ -185,3 +185,76 @@ test('Lapse sign-in does not reveal its PKCE verifier in the public URL', async 
   const payload = JSON.parse(Buffer.from(location.searchParams.get('state').split('.')[0], 'base64url'));
   for (const visible of Object.values(payload)) assert.notEqual(createHash('sha256').update(String(visible)).digest('base64url'), location.searchParams.get('code_challenge'));
 });
+
+// --- Administrators acting as a participant. ---
+const EVENTS = 'Waypoint Events';
+const events = (type) => [...app.table(EVENTS).values()].map((row) => row.fields).filter((row) => row.Type === type);
+const privateCalls = () => app.slackCalls.filter((call) => /^views\.(open|push|update)$|postEphemeral/.test(call.method));
+async function openActing(session, participant = 'recVictim') {
+  const read = async (url) => { const response = await get(url, { Cookie: session }); return { status: response.status, html: await response.text() }; };
+  const path = `/admin/participants/${participant}/preview`; const screen = await read(path); let html = screen.html;
+  const hidden = (name) => html.match(new RegExp(`name="${name}" value="([^"]*)"`))?.[1] || '';
+  const fields = () => ({ s: hidden('s'), revision: hidden('revision'), csrf: hidden('csrf') });
+  const send = (values, cookie = session, target = path) => fetch(`${app.base}${target}`, { method: 'POST', redirect: 'manual', headers: { Cookie: cookie, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(values) });
+  return {
+    path, fields, send, page: () => html,
+    find: (label) => { const matches = [...html.matchAll(/<button class="sk-button[^>]*value="([^"]+)"[^>]*>([^<]*)<\/button>/g)]; const match = matches.find((item) => item[2] === label); assert.ok(match, `${label} not in ${matches.map((item) => item[2])}`); return match[1]; },
+    async press(label, values = {}) { const response = await send({ ...fields(), ...values, press: this.find(label) }); assert.equal(response.status, 302); html = (await read(response.headers.get('location'))).html; return html; },
+  };
+}
+const ready = () => { Object.assign(user('recVictim'), { 'Hackatime Token': 'x', 'Lapse Token': 'x', 'Onboarding Stage': 'COMPLETE' }); app.table(SESSIONS).clear(); };
+
+test('an administrator can make real changes through a participant menu, privately and on the record', async () => {
+  ready(); const { session } = await adminLogin('admin'); const acting = await openActing(session);
+  await acting.press('Settings'); assert.match(acting.page(), /Edit robot/); assert.doesNotMatch(acting.page(), /state=/);
+  await acting.press('Edit robot');
+  await acting.press('Save changes', { 'input:name': 'Fixed Bot', 'input:repo': 'https://github.com/vera/bot' });
+  assert.equal(app.table(PROJECTS).get('recVictimBot').fields['Project Name'], 'Fixed Bot'); assert.match(acting.page(), /Fixed Bot/);
+  assert.deepEqual(privateCalls(), []);
+  const log = events('admin_acted_as_participant'); assert.equal(log.length, 3);
+  for (const entry of log) { assert.match(entry['Slack ID'], /^admin:/); assert.equal(JSON.parse(entry.Metadata).participantSlackId, 'UVICTIM'); }
+});
+test('acting can start, update, and cancel a build with only its public posts reaching Slack', async () => {
+  ready(); const { session } = await adminLogin('admin'); const acting = await openActing(session);
+  await acting.press('Start PCB'); await acting.press('Start building', { 'input:goal': 'abc' });
+  assert.match(acting.page(), /meaningful plan/); assert.equal(app.table(SESSIONS).size, 0);
+  await acting.press('Start building', { 'input:goal': 'route the board' });
+  const build = [...app.table(SESSIONS).values()][0].fields; assert.equal(build.Goal, 'route the board');
+  assert.ok(app.slackCalls.some((call) => call.method === 'chat.postMessage'));
+  assert.match(events('session_started')[0].Metadata, /"actingAdmin":"admin:/);
+  await acting.press('Finish building'); assert.match(acting.page(), /Build thread/);
+  await acting.press('Save update', { reply: 'finished the private routing' });
+  assert.equal(build.Progress, 'finished the private routing'); assert.doesNotMatch(text(app.slackCalls), /private routing/);
+  await acting.press('Attach Lapse'); assert.match(acting.page(), /Lapse/);
+  await acting.press('Close menu'); await acting.press('Cancel build'); assert.match(build['Session Status'], /cancelled/i);
+  assert.deepEqual(privateCalls(), []);
+});
+test('acting is refused without the right administrator, token, screen, or control', async () => {
+  ready(); const { session } = await adminLogin('admin'); const acting = await openActing(session);
+  const values = { ...acting.fields(), press: acting.find('Settings') }; const count = () => events('admin_acted_as_participant').length;
+  const outsider = signedToken(appSecret, { type: 'admin_session', userId: 'recOther', email: 'attacker@example.com' });
+  for (const cookie of ['', `waypoint_admin=${outsider}`]) {
+    assert.match((await acting.send(values, cookie)).headers.get('location'), /\/auth\/login/);
+    assert.match((await get(`${acting.path}?s=${values.s}`, { Cookie: cookie })).headers.get('location'), /\/auth\/login/);
+  }
+  assert.equal((await acting.send({ ...values, csrf: 'forged' })).status, 403);
+  // Another real administrator cannot take over the first one's session.
+  const other = `waypoint_admin=${signedToken(appSecret, { type: 'admin_session', userId: 'recOther', email: 'admin@example.com' })}`;
+  assert.equal((await acting.send({ ...values, csrf: signedToken(appSecret, { type: 'csrf', userId: 'recOther' }, 600) }, other)).headers.get('location'), acting.path);
+  assert.doesNotMatch(await (await get(`${acting.path}?s=${values.s}`, { Cookie: other })).text(), new RegExp(values.s));
+  // Nor can a session be pointed at a different participant.
+  assert.equal((await acting.send(values, session, '/admin/participants/recAttacker/preview')).headers.get('location'), '/admin/participants/recAttacker/preview');
+  assert.equal(count(), 0);
+  await acting.send({ ...values, press: 'view:99:0' }); assert.equal(count(), 0);
+  const stale = await acting.send(values); assert.match(await (await get(stale.headers.get('location'), { Cookie: session })).text(), /out of date/); assert.equal(count(), 0);
+});
+test('acting follows a pause and never exposes sign-in links', async () => {
+  const { session } = await adminLogin('admin');
+  app.seed(USERS, 'recNewcomer', { 'Slack ID': 'UNEWCOMER', Name: 'Newcomer' });
+  const newcomer = await openActing(session, 'recNewcomer');
+  assert.match(newcomer.page(), /Connect Hack Club/); assert.doesNotMatch(newcomer.page(), /state=/);
+  await newcomer.press('Connect Hack Club'); assert.doesNotMatch(newcomer.page(), /state=/);
+  ready(); const acting = await openActing(session); await acting.press('Settings');
+  user('recVictim')['Program Status'] = 'Paused by administrator';
+  await acting.press('Edit robot'); assert.match(acting.page(), /Waypoint access paused/); assert.equal(app.table(PROJECTS).get('recVictimBot').fields['Project Name'], 'Vera Bot');
+});

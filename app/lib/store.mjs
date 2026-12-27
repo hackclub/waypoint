@@ -1,6 +1,7 @@
 import { config } from '../config.mjs';
 import { airtableReady, createRecord, field, getRecord, linked, listRecords, updateRecord } from './airtable.mjs';
 import { decryptSecret, encryptSecret } from './crypto.mjs';
+import { actingAdmin } from './impersonation.mjs';
 
 const table = (name) => config.airtable.tables[name];
 const now = () => new Date().toISOString();
@@ -429,7 +430,8 @@ export async function recordEvent({ type, slackId = '', projectId = '', metadata
     'Slack ID': slackId,
     Project: linked(projectId),
     'Occurred At': now(),
-    Metadata: JSON.stringify(metadata),
+    // Never let work done by an administrator look like the participant's own.
+    Metadata: JSON.stringify({ ...metadata, ...(actingAdmin() && { actingAdmin: `admin:${actingAdmin().adminId}` }) }),
   });
 }
 

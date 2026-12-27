@@ -5,3 +5,5 @@ website/dist/
 .env.*
 !.env.example
 .vscode/mcp.json
+# KiCad local history
+.history/

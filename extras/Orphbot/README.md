@@ -17,7 +17,7 @@ It serves as an example for the [Waypoint YSWS](https://www.waypoint.hackclub.co
 * A dual color top design
 * 128x64 OLED Display
 * A 9v Battery
-* Reverse polarity protection (AOD417 P-channel MOSFET, LCSC C19100583)
+* Reverse polarity protection (AOD417 P-channel MOSFET)
 * 6 SK6812 MINI E LEDs
 * 4 Drive Motors
 * An MPU6050
@@ -47,11 +47,11 @@ This robot uses ROS2! Its package lives in the linked [Firmware](Firmware/) fold
 * It can connect and display its information to RViz
 * It connects to an Xbox controller for control
 * The robot can run some simple preprogrammed automous missions
-* The OLED displays a small fluid simulation!
+* The OLED displays a dozer animation!
 
 ## BOM:
 
-The BOM is not included yet.
+Every part is listed in [BOM.csv](BOM.csv). They all come from the [Approved Parts](https://waypoint.hackclub.com/guides/approved-parts/) list.
 
 ## Extra stuff
 
