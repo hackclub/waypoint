@@ -45,6 +45,7 @@ export default defineConfig({
 	site,
 	output: 'static',
 	prefetch: { prefetchAll: false },
+	redirects: { '/guides/ros2-package-guide/polish': '/guides/submission-requirements/' },
 	integrations: [
 		starlight({
 			title: 'Waypoint',
@@ -58,7 +59,7 @@ export default defineConfig({
 					tag: 'link',
 					attrs: {
 						rel: 'preload',
-						href: '/fonts/ibm-plex-mono-400-latin.woff2',
+						href: '/fonts/ibm-plex-sans-400-latin.woff2',
 						as: 'font',
 						type: 'font/woff2',
 						crossorigin: 'anonymous',
@@ -80,6 +81,7 @@ export default defineConfig({
 			],
 			components: {
 				Head: './src/components/Head.astro',
+				Sidebar: './src/components/Sidebar.astro',
 				ThemeSelect: './src/components/Empty.astro',
 				SocialIcons: './src/components/DocsSocialIcons.astro',
 			},
@@ -92,29 +94,52 @@ export default defineConfig({
 				{ label: 'PCB Guide', slug: 'guides/pcb-guide' },
 				{ label: 'Chassis Guide', slug: 'guides/chassis-guide' },
 				{
-					label: 'ROS 2 Package Guide',
+					label: 'ROS 2 Guide',
+					collapsed: true,
 					items: [
-						{ label: 'ROS 2 Start Here', slug: 'guides/ros2-package-guide' },
-						{ label: 'Learn the ROS 2 basics', slug: 'guides/ros2-package-guide/fundamentals' },
-						{ label: 'Create your workspace', slug: 'guides/ros2-package-guide/workspace' },
-						{ label: 'Understand messages, parameters, and launch', slug: 'guides/ros2-package-guide/messages-and-launch' },
-						{ label: 'Build movement nodes', slug: 'guides/ros2-package-guide/driving' },
-						{ label: 'Publish IMU data', slug: 'guides/ros2-package-guide/imu' },
-						{ label: 'Add teleop and autonomy', slug: 'guides/ros2-package-guide/autonomy' },
-						{ label: 'Polish your package', slug: 'guides/ros2-package-guide/polish' },
+						{
+							label: 'Getting Started',
+							collapsed: true,
+							items: [
+								{ label: 'ROS 2 Start Here', slug: 'guides/ros2-package-guide' },
+								{ label: 'Install ROS 2', slug: 'reference/set-up-ubuntu-for-ros' },
+								{ label: 'Learn the ROS 2 basics', slug: 'guides/ros2-package-guide/fundamentals' },
+								{ label: 'Create your package', slug: 'guides/ros2-package-guide/workspace' },
+							],
+						},
+						{
+							label: 'Robot Movement',
+							collapsed: true,
+							items: [
+								{ label: 'Write the movement nodes', slug: 'guides/ros2-package-guide/driving' },
+								{ label: 'Write the IMU node', slug: 'guides/ros2-package-guide/imu' },
+							],
+						},
+						{
+							label: 'Robot Control',
+							collapsed: true,
+							items: [
+								{ label: 'Write your autonomous routine', slug: 'guides/ros2-package-guide/autonomy' },
+								{ label: 'Add launch files', slug: 'guides/ros2-package-guide/messages-and-launch' },
+							],
+						},
 					],
 				},
-				{ label: 'Submission Requirements', slug: 'guides/submission-requirements' },
+				{ label: 'Approved Parts', slug: 'guides/approved-parts' },
+				{ label: 'Submission', slug: 'guides/submission-requirements' },
 				{ label: 'IRL Guide', slug: 'guides/robot-bringup' },
 				{
 					label: 'Reference',
+					collapsed: true,
 					items: [{ autogenerate: { directory: 'reference' } }],
 				},
 				{
 					label: 'Extras',
+					collapsed: true,
 					items: [
 						{ label: 'Event-based keyboard teleop', slug: 'extras/event-based-keyboard-teleop' },
 						{ label: 'Gyro bias calibration', slug: 'extras/gyro-bias-calibration' },
+						{ label: 'Robot model in RViz', slug: 'extras/robot-model-rviz' },
 					],
 				},
 			],

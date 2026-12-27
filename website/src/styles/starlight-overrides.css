@@ -9,7 +9,8 @@
   color-scheme: dark !important;
   scrollbar-color: color-mix(in srgb, var(--ink) 32%, var(--bg)) var(--bg) !important;
 
-  --sl-font: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sl-font: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --sl-font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --sl-font-system: var(--sl-font);
 
   --sl-color-white: var(--ink);
@@ -463,11 +464,20 @@ mobile-starlight-toc .dropdown::-webkit-scrollbar {
   box-shadow: 4px 4px 0 rgba(216, 75, 58, 0.24);
 }
 
-.right-sidebar-panel h2,
-.sidebar-pane .large {
+.right-sidebar-panel h2 {
   font-family: 'Press Start 2P', monospace !important;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+.sidebar-pane .large {
+  font-family: var(--sl-font);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.sidebar-pane ul ul .large {
+  font-size: 0.875rem;
 }
 
 .sl-markdown-content :is(.card, .sl-card, table) {

@@ -94,7 +94,7 @@ Imu
 | orientation | no | do not fabricate it |
 | angular velocity | yes | scale and convert to rad/s |
 | linear acceleration | yes | scale and convert to m/s^2 |
-| covariance | not directly | use honest documented values |
+| covariance | no | leave at zero, which means unknown |
 
 Minimum population pattern:
 
@@ -169,7 +169,7 @@ pose.pose = odom.pose.pose
 self.path.header.stamp = odom.header.stamp
 self.path.header.frame_id = 'odom'
 self.path.poses.append(pose)
-self.path.poses = self.path.poses[-self.path_max_poses:]
+self.path.poses = self.path.poses[-500:]
 ```
 
 ## `geometry_msgs/msg/TransformStamped`

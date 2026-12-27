@@ -3,11 +3,13 @@ title: Gyro Bias Calibration
 description: Optional stationary MPU6050 gyro-bias measurement for cleaner raw IMU readings.
 ---
 
+This is an optional upgrade for after your IMU works in the [IRL Guide](/guides/robot-bringup/).
+
 A real gyro can report a small turn rate even when the robot is completely still. That offset is bias. Measuring it can make stationary `angular_velocity` readings calmer, but this extra is optional and it is not required for bringup.
 
 This does not create fused orientation. It is only a basic stationary average of the three gyro axes. Temperature changes can shift gyro bias, so treat these values as practical tuning numbers, not permanent truth from the mountain.
 
-Run this helper only after your required IMU node publishes `imu/data_raw`. Leave `gyro_bias_x_rad_s`, `gyro_bias_y_rad_s`, and `gyro_bias_z_rad_s` at `0.0` while collecting samples. If you already changed them, temporarily set them back to zero for this run.
+Run this helper only after your required IMU node publishes `imu/data_raw`. If you already added a `gyro_bias` setting, set it back to `[0.0, 0.0, 0.0]` for this run.
 
 ## Add the Helper
 
@@ -72,9 +74,8 @@ class GyroBiasCalibrator(Node):
 
     def print_result(self) -> None:
         scale = 1.0 / self.count
-        print('gyro_bias_x_rad_s: {:.6f}'.format(self.sum_x * scale))
-        print('gyro_bias_y_rad_s: {:.6f}'.format(self.sum_y * scale))
-        print('gyro_bias_z_rad_s: {:.6f}'.format(self.sum_z * scale))
+        print('gyro_bias: [{:.6f}, {:.6f}, {:.6f}]'.format(
+            self.sum_x * scale, self.sum_y * scale, self.sum_z * scale))
 
 
 def main(args=None):
@@ -94,7 +95,7 @@ def main(args=None):
 
 ## Run It
 
-Start normal bringup in one terminal, with the IMU node bias parameters still set to zero. Do not add the calibrator to `bringup.launch.py`.
+Start normal bringup in one terminal. Do not add the calibrator to `bringup.launch.py`.
 
 In a second sourced terminal, build and run the helper:
 
@@ -112,19 +113,33 @@ ros2 run "$PACKAGE_NAME" gyro_bias_calibrator --ros-args -p sample_count:=200
 Keep the robot still until the command exits. The output will look like this:
 
 ```yaml title="example output"
-gyro_bias_x_rad_s: 0.0061
-gyro_bias_y_rad_s: -0.0034
-gyro_bias_z_rad_s: 0.0017
+gyro_bias: [0.006100, -0.003400, 0.001700]
 ```
 
-Copy those three values under `imu_node.ros__parameters` in `config/robot.yaml`:
+## Use the Result
+
+Add that line to the `imu_node` settings in `config/robot.yaml`:
 
 ```yaml title="config/robot.yaml excerpt"
 imu_node:
   ros__parameters:
-    gyro_bias_x_rad_s: 0.0061
-    gyro_bias_y_rad_s: -0.0034
-    gyro_bias_z_rad_s: 0.0017
+    bus: 1
+    address: 0x68
+    gyro_bias: [0.006100, -0.003400, 0.001700]
 ```
 
-Rebuild, source, launch bringup again, and echo `/imu/data_raw` while the robot is still. The gyro values should sit closer to zero. If they drift later, re-run the helper with the robot still and the current bias parameters temporarily returned to `0.0`.
+In `imu_node.py`, read it inside `__init__`:
+
+```python title="imu_node.py"
+        self.gyro_bias = self.get_parameter('gyro_bias').value
+```
+
+Then subtract it in `read_and_publish`, just before `self.publisher.publish(msg)`:
+
+```python title="imu_node.py"
+        msg.angular_velocity.x -= self.gyro_bias[0]
+        msg.angular_velocity.y -= self.gyro_bias[1]
+        msg.angular_velocity.z -= self.gyro_bias[2]
+```
+
+Rebuild, source, launch bringup again, and echo `/imu/data_raw` while the robot is still. The gyro values should sit closer to zero. If they drift later, re-run the helper with the robot still and `gyro_bias` temporarily set back to zeros.

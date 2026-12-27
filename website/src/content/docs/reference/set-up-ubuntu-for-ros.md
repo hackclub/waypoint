@@ -3,7 +3,7 @@ title: Set Up Ubuntu for ROS 2
 description: Install Ubuntu 24.04 tooling and ROS 2 Jazzy on the computer that will develop your package.
 ---
 
-Use this reference once, before starting the ROS 2 Package Guide. The commands below are intentionally exact because package installation is not the creative part of this project.
+Use this reference once, before starting the ROS 2 Guide. The commands below are intentionally exact because package installation is not the creative part of this project.
 
 ## Choose Your Ubuntu Terminal
 
@@ -39,7 +39,7 @@ sudo dpkg -i /tmp/ros2-apt-source.deb
 
 ## Install the Right ROS 2 Package Set
 
-On the development computer, install the desktop tools and RViz:
+On your computer, install the desktop tools and RViz:
 
 ```bash title="Development computer Ubuntu terminal"
 sudo apt update
@@ -60,25 +60,21 @@ rosdep update
 ```
 
 The Pi does not need to render RViz, so `ros-jazzy-ros-base` leaves more of its limited memory and storage for the robot. The official [Ubuntu deb installation instructions](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html) are the source of truth if a command changes in a future release.
-## Verify It Works
 
-Every fresh terminal needs the ROS environment loaded:
+## Load ROS 2
+
+A terminal can't use ROS 2 until you load it. This makes every new terminal load it automatically:
 
 ```bash title="Ubuntu terminal"
-source /opt/ros/jazzy/setup.bash
-ros2 run demo_nodes_cpp talker
+echo "source /opt/ros/jazzy/setup.bash" >> ~/.bashrc
+source ~/.bashrc
+printenv ROS_DISTRO
 ```
 
-Leave that running. Open a second Ubuntu terminal, source ROS again, and run:
-
-```bash title="Ubuntu terminal 2"
-source /opt/ros/jazzy/setup.bash
-ros2 run demo_nodes_py listener
-```
-
-The listener should report messages from the talker. Stop both with `Ctrl+C`.
+If it prints `jazzy`, ROS 2 is installed!
 
 :::caution[Keep Python simple]
 Use Ubuntu's system Python for this project. Conda and unrelated virtual environments can use a different Python than ROS 2's binary packages, which makes imports fail in very confusing ways.
 :::
 
+Next: [Learn the ROS 2 basics](/guides/ros2-package-guide/fundamentals/)

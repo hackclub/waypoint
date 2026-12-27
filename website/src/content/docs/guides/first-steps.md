@@ -5,9 +5,15 @@ description: A guide to getting started with Waypoint.
 
 Hey there! Want to make your own ROS 2 robot but have no clue where to start? You're in the right place!
 
-In this guide, we'll go over everything needed to make a simple Automated Ground Vehicle (AGV) as an example, step by step.
+In this guide, we'll go over everything needed to make a simple Automated Guided Vehicle (AGV) as an example, step by step.
 
-For a full submission, you will have to edit it to be your own (add a screen? a sensor? a manipulator? up to you!)
+For a full submission, you will have to edit it to be your own (add a screen? LEDs? a manipulator? up to you!)
+
+:::danger[Before You Begin]
+If you haven't already, run `/waypoint` in the [`#waypoint`](https://api.waypoint.hackclub.com/join) channel!
+
+It's how you will track your time and show off your progress!
+:::
 
 This process is going to be broken down into 3 parts, each explained in further detail:
 
@@ -25,6 +31,6 @@ This process is going to be broken down into 3 parts, each explained in further 
    - Learning the ROS 2 basics
    - Creating a package and workspace
    - Writing the motor, odometry, and IMU nodes
-   - Adding teleop and an autonomous routine
+   - Designing an autonomous routine
 
-Once those three main pieces are designed, use the [Submission Requirements](/guides/submission-requirements/) to learn how to submit your robot design! After that, check out the [IRL Guide](/guides/robot-bringup/) to put the package on the robot and test it out!
+Once those three main pieces are designed, head to [Submitting Your Robot](/guides/submission-requirements/) to send in your design! Once your kit arrives and your robot is built, the [IRL Guide](/guides/robot-bringup/) will help you put your code on it and drive it for the first time!

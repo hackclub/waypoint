@@ -3,7 +3,9 @@ title: Event-Based Keyboard Teleop
 description: Optional Tk keyboard teleop for press-and-release driving on systems where terminal key repeat feels bad.
 ---
 
-Standard `teleop_twist_keyboard` is the required first teleop tool for this guide. Use this extra only if you want a small GUI window that publishes movement while a key is physically held and sends stop commands when it is released.
+This is an optional upgrade for after you've driven your robot with the standard keyboard teleop in the [IRL Guide](/guides/robot-bringup/).
+
+Use this extra only if you want a small GUI window that publishes movement while a key is physically held and sends stop commands when it is released.
 
 This is optional reused utility code. It is not your required autonomous routine, and it is *not a reason to copy the whole OrphBot package into your submission.*
 

@@ -1,0 +1,15 @@
+---
+import Default from '@astrojs/starlight/components/Sidebar.astro';
+---
+
+{/*
+	Starlight remembers which sidebar groups were open and restores them on the next page.
+	Registering a no-op restore element first keeps only the current page's groups open,
+	while Starlight still restores the sidebar scroll position.
+*/}
+<script is:inline aria-hidden="true">
+	if (!customElements.get('sl-sidebar-restore')) {
+		customElements.define('sl-sidebar-restore', class extends HTMLElement {});
+	}
+</script>
+<Default />

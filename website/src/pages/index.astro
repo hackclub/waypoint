@@ -443,7 +443,8 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
 
       /* Room for the fixed navigation when the scroll cue lands here. */
       .steps-section {
-        padding-top: 5.5rem;
+        padding-top: 0;
+        scroll-margin-top: 5.5rem;
       }
 
       .steps {
@@ -741,8 +742,6 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
           </div>
 
           <div class="content-inner">
-            <div class="divider" id="steps-route"></div>
-
             <a class="scroll-cue" href="#steps" aria-label="Scroll to the robot build steps">
               <img src="/images/waypoint/scroll-arrows.svg" alt="" />
             </a>
@@ -929,7 +928,8 @@ const SHARE_IMAGE_ALT = 'Waypoint robot with ROSie and Dozer beneath the Waypoin
         const scroller = document.scrollingElement || document.documentElement;
         const start = scroller.scrollTop;
         const maxScroll = scroller.scrollHeight - getHeroViewportHeight();
-        const targetTop = Math.max(0, Math.min(maxScroll, target.getBoundingClientRect().top + window.scrollY));
+        const scrollMargin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+        const targetTop = Math.max(0, Math.min(maxScroll, target.getBoundingClientRect().top + window.scrollY - scrollMargin));
         const distance = targetTop - start;
         const duration = prefersReducedMotion ? 420 : 1000;
         const startTime = performance.now();

@@ -1,117 +1,94 @@
 ---
 title: Learn the ROS 2 Basics
-description: Run the official ROS 2 examples and learn the commands this guide uses later.
+description: Run two example nodes and learn the few ROS 2 ideas this guide uses.
 ---
 
-This page is the computer-only warmup. You are not writing your package yet. First you need to learn the ROS 2 words and commands that will make the following pages make sense.
+Make sure you've [installed ROS 2](/reference/set-up-ubuntu-for-ros/) first. Before writing your own nodes, run two that come with ROS 2 and watch them talk.
 
-Open the official tutorials when they are linked, but use this page as your route through them. You can ignore services, actions, custom interfaces, and simulation for now.
+## Run Two Nodes
 
-## Checkpoint A: Source ROS
-
-Open the official [Configure the ROS 2 environment tutorial](https://docs.ros.org/en/jazzy/Tutorials/Beginner-CLI-Tools/Configuring-ROS2-Environment.html). Read the parts about sourcing `setup.bash` and environment variables. You do not need to edit `.bashrc` yet unless you want every new terminal to load ROS automatically.
-
-Run this in an Ubuntu terminal:
-
-```bash title="Ubuntu terminal"
-source /opt/ros/jazzy/setup.bash
-printenv ROS_DISTRO
-which ros2
-ros2 --help
-```
-
-Expected result:
-
-- `printenv ROS_DISTRO` prints `jazzy`
-- `which ros2` prints a path ending in `ros2`
-- `ros2 --help` shows command groups such as `node`, `topic`, `interface`, and `run`
-
-`source` changes the current shell. It does not install new files, and it does not affect terminals that are already open somewhere else. `/opt/ros/jazzy/setup.bash` is the ROS 2 Jazzy underlay: the installed ROS system your future workspace will build on top of.
-
-## Checkpoint B: Run Two Nodes
-
-A node is a running program. A Python file on disk is not a node until a process is actually running.
-
-Open the official [Understanding ROS 2 nodes tutorial](https://docs.ros.org/en/jazzy/Tutorials/Beginner-CLI-Tools/Understanding-ROS2-Nodes/Understanding-ROS2-Nodes.html). Focus on `ros2 run`, `ros2 node list`, and `ros2 node info`. You can skim remapping for now.
-
-In one terminal, run the talker:
+A **node** is a running program. Start one that sends messages:
 
 ```bash title="Ubuntu terminal 1"
-source /opt/ros/jazzy/setup.bash
 ros2 run demo_nodes_cpp talker
 ```
 
-Leave it running. In a second terminal, run the listener:
+Leave it running, open a second terminal, and start one that receives them:
 
 ```bash title="Ubuntu terminal 2"
-source /opt/ros/jazzy/setup.bash
 ros2 run demo_nodes_py listener
 ```
 
-In a third terminal, inspect the running graph:
+The listener should print `I heard: [Hello World: ...]`.
+
+## See How They Talk
+
+Nodes talk by sending messages on a named **topic**. With both nodes still running, open a third terminal:
 
 ```bash title="Ubuntu terminal 3"
-source /opt/ros/jazzy/setup.bash
 ros2 node list
-ros2 node info /talker
-ros2 node info /listener
-```
-
-Expected result: `/talker` and `/listener` appear while those processes are running. Stop them with `Ctrl+C` when you are done.
-
-Multiple terminals are normal in ROS 2. One terminal may be running a node while another terminal inspects it.
-
-## Checkpoint C: Inspect a Topic
-
-Open the official [Understanding ROS 2 topics tutorial](https://docs.ros.org/en/jazzy/Tutorials/Beginner-CLI-Tools/Understanding-ROS2-Topics/Understanding-ROS2-Topics.html). Focus on listing, echoing, type checking, and rate checking. You can ignore `rqt_graph` if it is not installed.
-
-Start the talker again if you stopped it, then run:
-
-```bash title="Ubuntu terminal"
-source /opt/ros/jazzy/setup.bash
-ros2 topic list -t
-ros2 topic info /chatter --verbose
+ros2 topic list
 ros2 topic echo /chatter
-ros2 topic hz /chatter
 ```
 
-Expected result:
+You should see both nodes, the `/chatter` topic they share, and then the messages themselves. A node that sends on a topic is a **publisher**. A node that receives from it is a **subscriber**.
 
-- `/chatter` appears with a message type
-- `topic info --verbose` shows publishers and subscribers
-- `topic echo` prints the message contents
-- `topic hz` estimates the publish rate
+Press `Ctrl+C` in each terminal to stop everything.
 
-A topic name and a message type both matter. Two nodes only communicate when they use the same topic name and compatible message type.
+## Meet the Movement Message
 
-## Checkpoint D: Inspect a Message Type
-
-Run:
+Every topic has a **message type** that says what data it carries. Robots usually receive movement commands as a `Twist` message on a topic called `/cmd_vel`. See what's inside one:
 
 ```bash title="Ubuntu terminal"
-source /opt/ros/jazzy/setup.bash
 ros2 interface show geometry_msgs/msg/Twist
 ```
 
-You should see `linear` and `angular`, and each one is a `Vector3`. The next required page teaches how to read nested message output like that.
+## Read a Message Definition
 
-## Checkpoint E: Read a Python Node
+You'll fill in a few different messages in this guide, and that command tells you what goes in each one. It prints something like this (some extra lines are left out):
 
-Open the official [Writing a simple Python publisher and subscriber tutorial](https://docs.ros.org/en/jazzy/Tutorials/Beginner-Client-Libraries/Writing-A-Simple-Py-Publisher-And-Subscriber.html). You are not copying it into your robot package. Use it to locate these pieces:
+```text title="Twist"
+Vector3  linear
+	float64 x
+	float64 y
+	float64 z
+Vector3  angular
+	float64 x
+	float64 y
+	float64 z
+```
 
-| Thing to find | Why it matters later |
+Each line is a type, then a name. The indented lines are **inside** the line above them. In Python, use a dot to go one level in:
+
+```python title="Example"
+msg = Twist()
+msg.linear.x = 0.1
+```
+
+Here's what the types mean:
+
+| Type | What to put there |
 | --- | --- |
-| `class ... (Node)` | your robot nodes will be Python classes that inherit from `Node` |
-| node name | this must match YAML keys and what you see in `ros2 node list` |
-| publisher | autonomy and odometry publish messages |
-| subscription | motor and odometry nodes receive `cmd_vel` |
-| callback | this function runs when a message arrives |
-| timer | this function runs repeatedly at a chosen rate |
-| `publish` | this sends a message onto a topic |
-| `rclpy.init` | starts ROS support in the process |
-| `rclpy.spin` | keeps the node alive so callbacks and timers can run |
-| `main` | the function `console_scripts` points to |
+| `float64` | a decimal number, like `0.1` |
+| `string` | text, like `'base_link'` |
+| `PoseStamped[]` | a list of `PoseStamped` messages. Add to it with `.append()` |
+| anything else, like `Vector3` | another message, so look at the lines indented below it |
 
-You are ready for the next page when you can explain what is running, what is communicating, what message type is being exchanged, why multiple terminals are normal, and how to stop a node with `Ctrl+C`.
+To use a message, import it from its package. `geometry_msgs/msg/Twist` becomes `from geometry_msgs.msg import Twist`.
 
-Next: [Create Your Workspace](/guides/ros2-package-guide/workspace/).
+:::caution[Always use a decimal point]
+Write `1.0`, not `1`, for a `float64`. A whole number crashes your node when it publishes, with a confusing `PyFloat_Check` or `core dumped` error.
+:::
+
+## How Your Robot Uses Twist
+
+Your robot only uses two of the values in a `Twist`:
+
+| Value | Meaning | Unit |
+| --- | --- | --- |
+| `linear.x` | drive forward (negative is backward) | meters per second |
+| `angular.z` | turn left (negative is right) | radians per second |
+
+That's enough ROS 2 to start building!
+
+Next: [Create your package](/guides/ros2-package-guide/workspace/)

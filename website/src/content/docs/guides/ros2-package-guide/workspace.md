@@ -1,223 +1,116 @@
 ---
-title: Create Your Workspace
-description: Set up the base files of your Python ROS 2 package.
+title: Create Your Package
+description: Set up your ROS 2 package and run your first node.
 ---
 
-You are starting a Python ROS 2 package. Its base is a workspace, the package folder, package metadata, and the setup instructions ROS uses to find your nodes and assets.
+A **package** is a folder of ROS 2 code. It lives inside a **workspace**, which is the folder you build from.
 
-## Pick Names for Your Project
+## Pick a Name
 
-Choose a workspace folder and a lowercase package name before creating anything. For example, someone might choose `cool_rover_ws` and `cool_rover`. These are examples, not names you need to use. (In fact I encourage you to get creative with this!)
+Name your package after your robot, using only lowercase letters, numbers, and underscores. This guide uses `cool_rover`. **Everywhere you see `cool_rover`, use your own name instead.**
 
-:::tip[Package names]
-ROS package names should only use lowercase letters, numbers, and underscores. Pick something that identifies your robot instead of a generic name such as `test`.
-:::
-
-## Create the Scaffold
-
-Run these commands in your Ubuntu terminal. Change the two values at the top to match the name you picked.
+## Create the Package
 
 ```bash title="Ubuntu terminal"
-WORKSPACE_NAME="cool_rover_ws"
-PACKAGE_NAME="cool_rover"
-
-source /opt/ros/jazzy/setup.bash
-mkdir -p ~/"$WORKSPACE_NAME"/src
-cd ~/"$WORKSPACE_NAME"/src
-ros2 pkg create --build-type ament_python --license MIT "$PACKAGE_NAME" --dependencies rclpy geometry_msgs sensor_msgs nav_msgs std_msgs tf2_ros
+mkdir -p ~/cool_rover_ws/src
+cd ~/cool_rover_ws/src
+ros2 pkg create cool_rover --build-type ament_python --license MIT \
+  --dependencies rclpy geometry_msgs sensor_msgs nav_msgs tf2_ros ament_index_python launch launch_ros
+mkdir cool_rover/config cool_rover/launch
 ```
 
-`ament_python` makes this a Python package. The dependencies here cover the message types this guide uses; add more only when your code imports them.
+Open `~/cool_rover_ws` in VS Code. On Windows, install the [WSL extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-wsl), then run `code ~/cool_rover_ws` from your Ubuntu terminal. Install the Python extension too, since it underlines typos as you write.
 
-Open the workspace in VS Code. On Windows, use the Remote - WSL window so VS Code edits the Ubuntu files directly.
-
-## Know the Package Files
-
-If your package is named `cool_rover`, the important paths look like this:
+These are the parts you'll use:
 
 ```text title="Package layout"
 cool_rover_ws/
   src/
     cool_rover/
-      cool_rover/          Python module that holds your nodes
-      package.xml          package metadata and ROS dependencies
-      setup.py             installation rules and ros2 run commands
-      setup.cfg            installed Python executable location
-      resource/cool_rover  package-index marker
+      cool_rover/    your nodes go here
+      config/        your settings file goes here
+      launch/        your launch files go here
+      package.xml    info about your package
+      setup.py       tells ROS 2 what to install
 ```
 
-The outer `cool_rover/` is the ROS package. The inner `cool_rover/` is the Python module. That double name looks strange at first, but it is normal for Python ROS packages.
+Yes, there is a `cool_rover` folder inside `cool_rover`. That's normal!
 
-Update the generated author, description, maintainer email, and license metadata before you submit. The `maintainer` tag in `package.xml` expects an email attribute; use a real contact address you are comfortable publishing or a project email, not the generated `todo.todo` placeholder.
+## Write Your First Node
 
-You will also need these execution dependencies once you add launch files and package-share lookup:
-
-```xml title="package.xml excerpt"
-<exec_depend>ament_index_python</exec_depend>
-<exec_depend>launch</exec_depend>
-<exec_depend>launch_ros</exec_depend>
-```
-
-Hardware Python libraries such as `gpiozero`, `lgpio`, and `smbus` are installed on the Raspberry Pi with Ubuntu packages during robot bringup. Add ROS dependencies to `package.xml` when your package imports ROS packages; install board-specific Python libraries on the Pi when the hardware node needs them.
-
-## Add Project Folders
-
-Create folders in your package for the parts of your project:
-
-```bash title="Ubuntu terminal"
-WORKSPACE_NAME="cool_rover_ws"
-PACKAGE_NAME="cool_rover"
-
-cd ~/"$WORKSPACE_NAME"/src/"$PACKAGE_NAME"
-mkdir -p config launch urdf meshes rviz
-```
-
-| Folder | Purpose |
-| --- | --- |
-| `config/` | pins, motor-driver channels, inversion flags, limits, I2C address, IMU orientation, timing |
-| `launch/` | bringup and autonomous launch files |
-| `urdf/` | optional robot description files for RViz |
-| `meshes/` | optional STL files used by the URDF |
-| `rviz/` | optional saved RViz display layouts |
-
-Keep physical values in configuration files instead of burying them in node callbacks. That makes bringup safer because you can change wiring, inversion, and limits without rewriting control logic.
-
-## Export Your First Node
-
-A node is a running program. A Python file sitting on disk is not a ROS node until you build the package and run its executable.
-
-Create a tiny first node that stays alive so you can inspect it. Put this file inside the inner Python module. For the example package, the path from the workspace `src/` folder is `cool_rover/cool_rover/hello_node.py`.
+Create `hello_node.py` in the inner `cool_rover` folder, next to `__init__.py`:
 
 ```python title="cool_rover/hello_node.py"
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
 
 class HelloNode(Node):
     def __init__(self):
         super().__init__('hello_node')
-        self.counter = 0
-        self.timer = self.create_timer(1.0, self.say_hello)
+        self.create_timer(1.0, self.say_hello)
 
     def say_hello(self):
-        self.counter += 1
-        self.get_logger().info(f'Hello from my Waypoint package #{self.counter}')
+        self.get_logger().info('Hello from my robot!')
 
 
-def main(args=None):
-    rclpy.init(args=args)
+def main():
+    rclpy.init()
     node = HelloNode()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
-    finally:
-        node.destroy_node()
-        rclpy.shutdown()
-
-
-if __name__ == '__main__':
-    main()
 ```
 
-The timer calls `say_hello()` once per second. `rclpy.spin(node)` keeps the process alive so timers and callbacks can run.
+Every node you write will have this shape. `__init__` sets things up, the timer calls a function again and again, and `rclpy.spin` keeps the node running until you press `Ctrl+C`. The `node = HelloNode()` line in `main` is where you put the name of your own class.
 
-Each Python node needs a `main()` function and a matching line in `setup.py` so ROS can run it. For the example package, add this entry:
+## Tell ROS 2 About It
 
-```python title="setup.py excerpt"
-entry_points={
-    'console_scripts': [
-        'hello = cool_rover.hello_node:main',
-    ],
-},
-```
+Open `setup.py`. Add these two imports at the top:
 
-Later you will add entries for `motor_driver`, `open_loop_odom`, `imu_node`, and `simple_auton`. A typo in `console_scripts` is why `ros2 run` cannot find many otherwise-correct nodes.
-
-## Install Launch and Config Assets
-
-The folders you created are source folders until `setup.py` installs them. ROS launch should load files from the package share directory, not from a hardcoded path into your workspace.
-
-Add `glob` and `os` imports near the top of `setup.py`, then include the asset folders in `data_files`.
-
-```python title="setup.py excerpt"
+```python title="setup.py"
 from glob import glob
 import os
+```
 
-from setuptools import find_packages, setup
+Replace `data_files` with this, so your settings and launch files get installed too:
 
-package_name = 'cool_rover'
-
-setup(
-    name=package_name,
-    packages=find_packages(exclude=['test']),
+```python title="setup.py"
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
-        (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
         (os.path.join('share', package_name, 'config'), glob('config/*.yaml')),
-        (os.path.join('share', package_name, 'urdf'), glob('urdf/*')),
-        (os.path.join('share', package_name, 'meshes'), glob('meshes/*')),
-        (os.path.join('share', package_name, 'rviz'), glob('rviz/*')),
+        (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
     ],
-)
 ```
 
-The package share directory is where installed non-Python files live. Later, launch files can use `get_package_share_directory('cool_rover')` to find config files after the package is built on either your computer or the Raspberry Pi.
+Then replace `entry_points`. Each line inside `console_scripts` gives one node a name you can run:
 
-## Build the Package
+```python title="setup.py"
+    entry_points={
+        'console_scripts': [
+            'hello = cool_rover.hello_node:main',
+        ],
+    },
+```
 
-Build from the workspace root whenever you change package metadata, add a launch/config file, or add an executable:
+## Build and Run
 
 ```bash title="Ubuntu terminal"
-WORKSPACE_NAME="cool_rover_ws"
-
-cd ~/"$WORKSPACE_NAME"
-source /opt/ros/jazzy/setup.bash
+cd ~/cool_rover_ws
 colcon build --symlink-install
 source install/setup.bash
+ros2 run cool_rover hello
 ```
 
-`source /opt/ros/jazzy/setup.bash` loads the ROS 2 underlay for the current terminal. `source install/setup.bash` loads your workspace overlay, which is how this terminal learns about the package you just built. **A fresh terminal needs both commands again.**
+You should see `Hello from my robot!` once per second. Press `Ctrl+C` to stop it.
 
-`colcon` creates `build/`, `install/`, and `log/`. `install/` is the built workspace ROS uses. `--symlink-install` keeps Python edits fast to iterate on while you are writing the package.
+:::tip[Tip]
+Run the first three commands whenever you add a file or change `setup.py`. Run `source install/setup.bash` from `~/cool_rover_ws` in every new terminal, or ROS 2 won't find your package.
+:::
 
-## Check Discovery
+If you get `No executable found`, check your `console_scripts` line for typos and build again.
 
-Run the hello node in one terminal:
-
-```bash title="Ubuntu terminal 1"
-WORKSPACE_NAME="cool_rover_ws"
-PACKAGE_NAME="cool_rover"
-
-cd ~/"$WORKSPACE_NAME"
-source /opt/ros/jazzy/setup.bash
-source install/setup.bash
-ros2 run "$PACKAGE_NAME" hello
-```
-
-Leave it running. In a second terminal, inspect it:
-
-```bash title="Ubuntu terminal 2"
-WORKSPACE_NAME="cool_rover_ws"
-PACKAGE_NAME="cool_rover"
-
-cd ~/"$WORKSPACE_NAME"
-source /opt/ros/jazzy/setup.bash
-source install/setup.bash
-ros2 pkg prefix "$PACKAGE_NAME"
-ros2 pkg executables "$PACKAGE_NAME"
-ros2 node list
-ros2 node info /hello_node
-```
-
-Expected result:
-
-- `ros2 pkg prefix` prints a path inside your workspace's `install/` folder
-- `ros2 pkg executables` lists `cool_rover hello` if you used the example names
-- `/hello_node` appears in `ros2 node list` while terminal 1 is still running it
-- `ros2 node info /hello_node` prints node information
-
-If `ros2 run` cannot find the executable, check that the `console_scripts` line uses the exact package, module, and `main` function names. If ROS cannot find the package at all, rebuild from the workspace root and source `install/setup.bash` again.
-
-When the build completes and discovery works, continue to [Understand messages, parameters, and launch files](/guides/ros2-package-guide/messages-and-launch/).
+Next: [Write the movement nodes](/guides/ros2-package-guide/driving/)

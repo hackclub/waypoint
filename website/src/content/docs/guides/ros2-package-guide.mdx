@@ -1,79 +1,53 @@
 ---
 title: Creating Your ROS 2 Package
-description: Build the source package you will submit with your Waypoint robot design.
+description: Write the code that will run on your Waypoint robot.
 ---
 
-Your ROS 2 package is the last thing required for a Waypoint submission! It is the source code that will run on the Raspberry Pi in your kit.
-
-ROS 2 lets separate programs communicate using named interfaces. It is not a desktop operating system. A **node** is one running program with a focused job, a **topic** is a named stream of messages, and a **message type** defines the fields and units on that topic.
-
-By the time you finish this guide, your repository should contain a package that:
-
-- builds with `colcon`
-- is discoverable through ROS 2 tools
-- installs its launch and configuration files correctly
-- accepts standard `Twist` movement commands on `/cmd_vel`
-- turns those commands into bounded motor-driver output for your robot hardware
-- stops on startup, timeout, exception, and shutdown
-- publishes command-based `/odom`, `/path`, and TF from `odom` to `base_link`
-- publishes real MPU6050 acceleration and gyro data on `/imu/data_raw`
-- provides a documented `base_link -> imu_link` relationship
-- works with standard ROS keyboard teleop
-- includes a small autonomous routine you wrote
-
-Make your own code. The pin assignments, package name, motor settings, IMU orientation, and autonomous behavior should come from your own design.
+This is the last part of your design! You're going to write the code that runs on your robot's Raspberry Pi.
 
 ## What You Are Building
 
-Standard ROS interfaces let teleop, inspection tools, your motor node, and your autonomous node work together without every tool knowing your motor wiring.
+ROS 2 lets you split a robot's code into small programs that talk to each other. Each program is called a **node**. You will write four:
 
-| Node | Input | Output | Job |
-| --- | --- | --- | --- |
-| Motor driver | `/cmd_vel` (`Twist`) | your motor driver's real control signals | move the chassis safely |
-| IMU | physical I2C readings | `/imu/data_raw` (`Imu`) | report acceleration and turn rate |
-| Open-loop odometry | `/cmd_vel` | `/odom`, `/path`, and `odom -> base_link` | estimate commanded motion |
-| Autonomous routine | timing or state | `/cmd_vel` (`Twist`) | make the robot follow your short routine |
+| Node | What it does |
+| --- | --- |
+| `motor_driver` | turns movement commands into motor power |
+| `open_loop_odom` | estimates where the robot is |
+| `imu_node` | reads the MPU6050 on your PCB |
+| `simple_auton` | drives a route that you design |
 
-Teleop and autonomy both publish the same `Twist` message. Do not run them at the same time unless you deliberately add code to cleanly switch between them.
+You'll also write one settings file and two launch files that start everything together.
 
-:::tip[Note]
-Open-loop odometry is an estimate based on commanded movement. Without wheel encoders, it cannot prove how far the robot physically moved, and drift is expected.
-:::
-
-## Two Phases
-
-**Phase A: Learn ROS 2 on the computer**
-
-Install ROS 2 Jazzy, source it, run official examples, inspect nodes and topics, and read your first message definition.
-
-**Phase B: Write your package**
-
-Create the package structure, run a persistent first node, learn the message/YAML/launch syntax, write movement and IMU nodes, add teleop compatibility, add an autonomous routine, and build the package.
-
-## Learn From Real Code
-
-Use examples to answer a specific question, then write the version that fits your robot:
-
-- Open the official [ROS 2 Python package guide](https://docs.ros.org/en/jazzy/How-To-Guides/Developing-a-ROS-2-Package.html) when you need to check package structure, `package.xml`, `setup.py`, and Python executables.
-- Open the official [Python publisher/subscriber tutorial](https://docs.ros.org/en/jazzy/Tutorials/Beginner-Client-Libraries/Writing-A-Simple-Py-Publisher-And-Subscriber.html) to identify the `Node` class, publisher, subscription, callback, timer, `rclpy.spin`, and `main` function.
-- Use [OrphBot's example package](https://github.com/SharKingStudios/orphbot-package) as the example Waypoint robot package. `setup.py` for `data_files` and `console_scripts`, `motor_driver.py` for watchdog cleanup structure, `odom_publisher.py` for nested message assignments, `mpu6050_node.py` for signed register reads, and `simple_auton.py` for timer-driven segments. *OrphBot's GPIO pins and tuning values are OrphBot-specific.*
-- [Terralift](https://github.com/SharKingStudios/Terralift) is a larger real robot. Its drivetrain, IMU, and open-loop odometry nodes show how the same ideas grow in a more complex project. (This is the real robot I used for my research project!)
-
-Do not rename an example package and submit it. Your submission must be your own! (I will check this...)
+This guide explains each node and gives you the tricky pieces. Putting them together and filling in the rest is up to you!
 
 ## Your Route
 
-Work through these pages in order.
+1. [Install ROS 2](/reference/set-up-ubuntu-for-ros/)
+2. [Learn the ROS 2 basics](/guides/ros2-package-guide/fundamentals/)
+3. [Create your package](/guides/ros2-package-guide/workspace/)
+4. [Write the movement nodes](/guides/ros2-package-guide/driving/)
+5. [Write the IMU node](/guides/ros2-package-guide/imu/)
+6. [Write your autonomous routine](/guides/ros2-package-guide/autonomy/)
+7. [Add launch files](/guides/ros2-package-guide/messages-and-launch/)
 
-1. [Learn the ROS 2 basics](/guides/ros2-package-guide/fundamentals/) on your computer.
-2. [Create your workspace](/guides/ros2-package-guide/workspace/) and run a first inspectable node.
-3. [Understand messages, parameters, and launch files](/guides/ros2-package-guide/messages-and-launch/) before writing robot nodes.
-4. [Build movement nodes](/guides/ros2-package-guide/driving/) for `cmd_vel`, motors, odometry, TF, and path.
-5. [Publish IMU data](/guides/ros2-package-guide/imu/) from the required sensor.
-6. [Add teleop and autonomy](/guides/ros2-package-guide/autonomy/) through the same movement topic.
-7. [Polish your package](/guides/ros2-package-guide/polish/) before submitting it.
-8. [Put your package on a robot](/guides/robot-bringup/) after the kit is assembled.
+## Learn From Real Code
 
-For installation commands, use [Set Up Ubuntu for ROS 2](/reference/set-up-ubuntu-for-ros/). Windows users do that in WSL Ubuntu 24.04; Linux users can use their terminal; macOS users should use an Ubuntu 24.04 VM or remote Ubuntu computer.
+When you get stuck, look at how a real robot does it, then write the version that fits yours.
 
-Start with [Learn the ROS 2 basics](/guides/ros2-package-guide/fundamentals/).
+[OrphBot's package](https://github.com/SharKingStudios/orphbot-package) is the example Waypoint robot. These files match the nodes you're writing:
+
+| File | Look here for |
+| --- | --- |
+| `motor_driver.py` | controlling the motors and stopping when commands stop |
+| `odom_publisher.py` | updating the position and filling in the odometry messages |
+| `mpu6050_node.py` | reading the IMU over I2C |
+| `simple_auton.py` | stepping through a route with a timer |
+| `setup.py` | installing files and naming nodes |
+
+[Terralift](https://github.com/SharKingStudios/Terralift) is a larger robot. Its drivetrain, IMU, and odometry nodes show how the same ideas grow in a more complex project. (This is the real robot I used for my research project!)
+
+The official ROS 2 docs are good too, especially [writing a publisher and subscriber in Python](https://docs.ros.org/en/jazzy/Tutorials/Beginner-Client-Libraries/Writing-A-Simple-Py-Publisher-And-Subscriber.html).
+
+Do not rename an example package and submit it. Your submission must be your own! (I will check this...)
+
+Next: [Install ROS 2](/reference/set-up-ubuntu-for-ros/)
