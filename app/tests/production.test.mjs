@@ -49,6 +49,16 @@ test('an old cancel button cannot undo a finished build, and an old recover butt
   await eventually(() => /already closed/.test(lastView())); assert.equal(build['Session Status'], 'Completed');
 });
 
+test('pressing Finish again completes a build whose save was interrupted', async () => {
+  const build = app.table(SESSIONS).get('recBuild').fields;
+  Object.assign(build, { Progress: 'routed the board', 'Completion Prompt TS': '1.2', 'Completion Reply TS': '1.3', 'Completion State': 'Saving' });
+  await press('wp_finish_session', 'recBuild'); assert.equal(build['Session Status'], 'Active');
+  Object.assign(build, { 'Lapse Timelapse ID': 'lapse1', 'Lapse Duration Seconds': 600 });
+  await press('wp_finish_session', 'recBuild');
+  await eventually(() => build['Session Status'] === 'Completed');
+  assert.equal(build.Progress, 'routed the board'); assert.equal(build['Lapse Duration Seconds'], 600);
+});
+
 test('a menu closed while ROSie works is not an error', async () => {
   app.slackReplies['views.update'] = { ok: false, error: 'not_found' };
   const start = app.log().length;

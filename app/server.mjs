@@ -486,7 +486,13 @@ async function completeThreadSession(sessionId) {
 }
 
 async function recoverThreadCompletionReply(session, user) {
-  if (field(session, 'Completion Reply TS')) return false;
+  if (field(session, 'Completion Reply TS')) {
+    // The update is saved but the build is still open, so a restart or an outage
+    // interrupted the rest. Carry on from there; every step is safe to repeat.
+    if (!store.completionReadiness(session).ready) return false;
+    await completeThreadSession(session.id);
+    return true;
+  }
   const replies = await slackGet('conversations.replies', {
     channel: field(session, 'Slack Channel ID'),
     ts: field(session, 'Slack Message TS'),
