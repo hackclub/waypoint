@@ -20,10 +20,90 @@ function owner(project, users) {
 
 function empty(title, text) { return `<div class="empty"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(text)}</span></div>`; }
 
+// Windows 95 look. The admin CSP blocks every external and data: resource, so
+// bevels, arrows, and icons are drawn with CSS alone.
+const adminStyles = `
+  :root{--face:#c0c0c0;--light:#fff;--soft:#dfdfdf;--shade:#808080;--dark:#000;--ink:#000;--muted:#404040;--title:#000080;--danger:#800000;
+    --raised:inset -1px -1px var(--dark),inset 1px 1px var(--light),inset -2px -2px var(--shade),inset 2px 2px var(--soft);
+    --pressed:inset 1px 1px var(--dark),inset -1px -1px var(--light),inset 2px 2px var(--shade),inset -2px -2px var(--soft);
+    --sunken:inset 1px 1px var(--shade),inset -1px -1px var(--light),inset 2px 2px var(--dark),inset -2px -2px var(--soft);
+    font-family:"MS Sans Serif","Microsoft Sans Serif",Tahoma,Geneva,sans-serif;font-size:12px;color:var(--ink);background:#008080}
+  *{box-sizing:border-box;border-radius:0}
+  body{margin:0;min-width:320px;padding:16px}
+  a{color:#0000a0}
+  a:focus-visible,button:focus-visible{outline:1px dotted #000;outline-offset:-5px}
+  .window{height:calc(100vh - 32px);max-width:1700px;margin:0 auto;padding:4px;background:var(--face);box-shadow:var(--raised);display:flex;flex-direction:column}
+  .titlebar{flex:none;display:flex;align-items:center;gap:6px;background:var(--title);color:#fff;padding:3px 3px 3px 5px;font-weight:700}
+  .titlebar-text{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .titlebar-icon{width:14px;height:12px;background:linear-gradient(var(--title) 0 0) 2px 2px/10px 2px no-repeat,#fff;border:1px solid var(--face)}
+  .controls{display:flex}.controls i{position:relative;width:18px;height:16px;background:var(--face);box-shadow:var(--raised)}
+  .controls i:last-child{margin-left:2px}
+  .controls i::before,.controls i::after{content:"";position:absolute}
+  .minimize::before{left:4px;bottom:4px;width:7px;height:2px;background:#000}
+  .maximize::before{left:4px;top:3px;width:9px;height:8px;border:1px solid #000;border-top-width:2px}
+  .close::before,.close::after{left:4px;top:7px;width:10px;height:2px;background:#000;transform:rotate(45deg)}.close::after{transform:rotate(-45deg)}
+  .shell{flex:1;min-height:0;display:flex;gap:4px;margin-top:4px}
+  .sidebar{flex:none;width:196px;overflow:auto;background:#fff;box-shadow:var(--sunken);padding:6px}
+  .nav{display:grid;gap:1px}
+  .nav-item{display:flex;justify-content:space-between;gap:8px;padding:5px 7px;text-decoration:none;color:#000;border:1px dotted transparent}
+  .nav-item:hover{border-color:var(--shade)}.nav-item.active{background:var(--title);color:#fff;border-color:#ff0}.nav-item b{font-weight:400}
+  main{flex:1;min-width:0;overflow:auto;padding:16px;box-shadow:var(--sunken)}
+  .statusbar{flex:none;display:flex;gap:3px;margin-top:4px}.statusbar span{flex:1;padding:4px 7px;box-shadow:inset 1px 1px var(--shade),inset -1px -1px var(--light)}
+  header{display:flex;justify-content:space-between;gap:16px;align-items:end;margin-bottom:14px}header h1{font-size:20px;margin:2px 0 4px}header p{margin:0;max-width:680px;line-height:1.4}
+  .eyebrow{font-size:11px;color:var(--muted)}
+  .button{border:0;background:var(--face);color:#000;box-shadow:var(--raised);padding:6px 12px;min-height:25px;font:inherit;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+  .button:active{box-shadow:var(--pressed);padding:7px 11px 5px 13px}
+  .button.primary{border:1px solid #000;font-weight:700}.button.danger{color:var(--danger);font-weight:700}
+  .form>.button{justify-self:start;align-self:end}
+  .stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:12px}
+  .stat,.panel,.card{background:var(--face);box-shadow:var(--raised)}
+  .stat{padding:10px 12px}.stat small{display:block;font-size:12px}.stat strong{font-size:22px;display:block;margin-top:4px}
+  .grid{display:grid;grid-template-columns:1.35fr .85fr;gap:12px}
+  .panel,.card{padding:14px;min-width:0}.panel h2,.card h2{margin:0;font-size:14px}.panel h3{font-size:12px;margin:16px 0 8px}
+  .panel-head{display:flex;justify-content:space-between;gap:12px;align-items:start;margin-bottom:10px}.panel-head p{margin:0 0 3px}
+  .panel.table{padding:2px;overflow:auto;background:#fff;box-shadow:var(--sunken)}
+  table{width:100%;border-collapse:collapse;text-align:left;background:#fff}
+  th{background:var(--face);box-shadow:var(--raised);font-weight:400;padding:6px 9px;white-space:nowrap}
+  td{padding:7px 9px;border-bottom:1px solid var(--soft);vertical-align:top}td b,td small{display:block}td small{color:var(--muted);margin-top:2px}
+  .panel:not(.table) table{box-shadow:var(--sunken);border:2px solid transparent}
+  .badge{display:inline-block;padding:1px 5px;background:#fff;border:1px solid var(--shade);color:#000;font-size:11px}
+  .badge.good{color:#006000}.badge.warn{background:#ffffc0;color:#604000}.badge.danger{color:var(--danger);font-weight:700}
+  .cards{display:grid;gap:10px}.card-top{display:flex;justify-content:space-between;align-items:start;gap:10px}.card p{line-height:1.4;margin:6px 0}
+  .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}.metrics span{background:#fff;box-shadow:var(--sunken);padding:7px 9px}.metrics b{display:block;font-size:14px}
+  .form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0;padding-top:12px;border-top:1px solid var(--shade);box-shadow:inset 0 1px var(--light)}
+  label{display:grid;align-content:start;gap:4px}label.wide{grid-column:1/-1}
+  input,select,textarea{font:inherit;color:#000;background-color:#fff;border:0;box-shadow:var(--sunken);padding:6px 7px;width:100%}
+  input:focus-visible,select:focus-visible,textarea:focus-visible{outline:1px dotted #000;outline-offset:1px}
+  select{appearance:none;min-height:27px;padding-right:26px;background-repeat:no-repeat;
+    background-image:linear-gradient(45deg,transparent 50%,#000 50%),linear-gradient(-45deg,transparent 50%,#000 50%),linear-gradient(var(--light) 0 0),linear-gradient(var(--light) 0 0),linear-gradient(var(--shade) 0 0),linear-gradient(var(--shade) 0 0),linear-gradient(var(--face) 0 0);
+    background-size:4px 4px,4px 4px,17px 1px,1px calc(100% - 4px),17px 1px,1px calc(100% - 4px),17px calc(100% - 4px);
+    background-position:right 11px center,right 7px center,right 2px top 2px,right 18px top 2px,right 2px bottom 2px,right 2px top 2px,right 2px top 2px}
+  textarea{min-height:62px;resize:vertical}
+  .actions{display:flex;flex-wrap:wrap;gap:7px;align-items:end}.actions form{display:inline}
+  .detail{display:grid;gap:4px;margin-top:20px}.detail dl{display:grid;grid-template-columns:120px 1fr;gap:8px}.detail dt{color:var(--muted)}.detail dd{margin:0;min-width:0;overflow-wrap:anywhere}
+  .empty{display:grid;gap:5px;padding:30px;text-align:center;background:#fff;box-shadow:var(--sunken)}
+  .notice{background:#ffffe1;border:1px solid #000;padding:8px 10px;margin-bottom:6px;line-height:1.4}
+  .filter{margin-bottom:10px}.filter input{max-width:430px}
+  ::-webkit-scrollbar{width:16px;height:16px}::-webkit-scrollbar-track{background:var(--soft)}::-webkit-scrollbar-thumb,::-webkit-scrollbar-corner{background:var(--face)}::-webkit-scrollbar-thumb{box-shadow:var(--raised)}
+  @media(max-width:980px){body{padding:6px}.window{height:auto;min-height:calc(100vh - 12px)}.shell{flex-direction:column}.sidebar{width:auto}.nav{display:flex;overflow:auto}.nav-item{white-space:nowrap}main{flex:1 0 auto;width:100%}.stats,.grid{grid-template-columns:1fr 1fr}}
+  @media(max-width:600px){main{padding:12px 10px}.stats,.grid,.form{grid-template-columns:1fr}header{align-items:start;flex-direction:column}.statusbar{flex-direction:column}}
+`;
+
+const tabLabels = { overview: 'Overview', participants: 'Participants', projects: 'Projects', scraps: 'Scraps', review: 'Review queue', audits: 'Time audits', fulfillment: 'Fulfillment', activity: 'Activity log', settings: 'Settings' };
+
+// `title` is escaped here; `body`, `status`, and `after` are finished HTML.
+export function windowPage({ title, body, status = [], styles = '', after = '' }) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title><style>${adminStyles}${styles}</style></head><body><div class="window"><div class="titlebar"><span class="titlebar-icon" aria-hidden="true"></span><span class="titlebar-text">${escapeHtml(title)}</span><span class="controls" aria-hidden="true"><i class="minimize"></i><i class="maximize"></i><i class="close"></i></span></div><div class="shell">${body}</div><footer class="statusbar">${status.map((item) => `<span>${item}</span>`).join('')}</footer></div>${after}</body></html>`;
+}
+
 function layout({ active, counts, content }) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Waypoint admin</title><style>
-  :root{--ink:#182124;--muted:#627176;--line:#dce4e3;--panel:#fff;--wash:#f4f7f7;--nav:#edf3f2;--accent:#136f67;--danger:#ad3d35;font-family:Inter,ui-sans-serif,system-ui,sans-serif;color:var(--ink);background:var(--wash)}*{box-sizing:border-box}body{margin:0;min-width:320px}.shell{min-height:100vh}.sidebar{position:fixed;inset:0 auto 0 0;width:236px;background:var(--nav);border-right:1px solid var(--line);padding:22px 12px;display:flex;flex-direction:column}.brand{font-size:19px;font-weight:850;padding:5px 9px 22px;letter-spacing:-.04em}.brand small{display:block;font-size:10px;letter-spacing:.15em;color:var(--muted);margin-top:3px}.nav{display:grid;gap:4px}.nav-item{display:flex;justify-content:space-between;gap:8px;padding:9px 10px;border-radius:7px;text-decoration:none;color:#45555a;font-size:13px;font-weight:700}.nav-item:hover,.nav-item.active{background:#dceae7;color:#0d4f49}.nav-item.active{box-shadow:inset 3px 0 var(--accent)}.nav-item b{font-size:10px;background:#fff;border-radius:20px;padding:2px 6px}.foot{font-size:11px;line-height:1.5;color:var(--muted);padding:14px 9px 0;margin-top:auto;border-top:1px solid var(--line)}main{margin-left:236px;max-width:1600px;padding:36px clamp(18px,4vw,58px)}header{display:flex;justify-content:space-between;gap:20px;align-items:end;margin-bottom:23px}header h1{font-size:30px;letter-spacing:-.05em;margin:3px 0 6px}header p{margin:0;color:var(--muted);max-width:680px;line-height:1.5}.eyebrow{font-size:10px!important;letter-spacing:.13em;font-weight:800;color:var(--accent)!important}.button{border:1px solid #cbd9d7;background:#fff;color:var(--ink);border-radius:7px;padding:8px 11px;font:inherit;font-size:12px;font-weight:750;cursor:pointer;text-decoration:none;display:inline-flex;justify-content:center}.button.primary{background:var(--accent);border-color:var(--accent);color:#fff}.button.danger{color:#fff;background:var(--danger);border-color:var(--danger)}.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:18px}.stat,.panel,.card{background:var(--panel);border:1px solid var(--line);border-radius:10px}.stat{padding:16px}.stat small{display:block;color:var(--muted);font-weight:700;font-size:11px}.stat strong{font-size:27px;letter-spacing:-.05em;display:block;margin-top:7px}.grid{display:grid;grid-template-columns:1.35fr .85fr;gap:16px}.panel{padding:18px}.panel h2,.card h2{margin:0;font-size:17px;letter-spacing:-.025em}.panel h3{font-size:13px;margin:19px 0 9px}.panel-head{display:flex;justify-content:space-between;gap:12px;align-items:start}.panel-head a{font-size:12px;color:var(--accent);font-weight:750;text-decoration:none}.table{padding:0;overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px;text-align:left}th{background:#f6f9f9;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:11px 13px;white-space:nowrap}td{padding:12px 13px;border-top:1px solid var(--line);vertical-align:top}td b,td small{display:block}td small{color:var(--muted);margin-top:3px}.badge{display:inline-block;padding:3px 7px;border-radius:20px;background:#edf1f1;color:#536267;font-size:10px;font-weight:800}.badge.good{background:#dff2e6;color:#12683e}.badge.warn{background:#fff0d8;color:#905b08}.badge.danger{background:#fee8e5;color:#a63831}.cards{display:grid;gap:12px}.card{padding:16px}.card-top{display:flex;justify-content:space-between;gap:10px}.card p{color:var(--muted);font-size:12px;line-height:1.45}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:13px 0}.metrics span{background:#f4f8f8;border-radius:6px;padding:7px;font-size:10px;color:var(--muted)}.metrics b{display:block;color:var(--ink);font-size:14px}.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:14px;padding-top:13px;border-top:1px solid var(--line)}label{display:grid;gap:4px;font-size:10px;letter-spacing:.04em;font-weight:800;color:#58676b}label.wide{grid-column:1/-1}input,select,textarea{font:inherit;font-size:12px;color:var(--ink);background:#fff;border:1px solid #cad7d6;border-radius:6px;padding:7px;width:100%}textarea{min-height:62px;resize:vertical}.actions{display:flex;flex-wrap:wrap;gap:7px;align-items:end}.actions form{display:inline}.detail{display:grid;gap:12px}.detail dl{display:grid;grid-template-columns:120px 1fr;gap:8px;font-size:12px}.detail dt{color:var(--muted)}.detail dd{margin:0}.empty{display:grid;gap:5px;padding:33px;text-align:center;color:var(--muted);font-size:13px}.empty strong{color:var(--ink)}.notice{background:#fffae9;border:1px solid #ead79d;border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.45}.filter{display:flex;gap:8px;margin-bottom:12px}.filter input{max-width:430px}@media(max-width:980px){.sidebar{position:static;width:auto;min-height:auto}.nav{display:flex;overflow:auto}.nav-item{white-space:nowrap}.foot{display:none}main{margin:0}.stats,.grid{grid-template-columns:1fr 1fr}}@media(max-width:600px){main{padding:22px 12px}.stats,.grid{grid-template-columns:1fr}header{align-items:start;flex-direction:column}.form{grid-template-columns:1fr}}
-  </style></head><body><div class="shell"><aside class="sidebar"><div class="brand">Waypoint<small>OPERATIONS</small></div><nav class="nav">${nav('overview', active, 'Overview')}${nav('participants', active, 'Participants', counts.participants)}${nav('projects', active, 'Projects', counts.projects)}${nav('scraps', active, 'Scraps', counts.scraps)}${nav('review', active, 'Review queue', counts.review)}${nav('audits', active, 'Time audits')}${nav('fulfillment', active, 'Fulfillment', counts.fulfillment)}${nav('activity', active, 'Activity log')}${nav('settings', active, 'Settings')}</nav><div class="foot">Provider time is distinct from eligible and reviewer-approved time.<br><br>Final Unified YSWS submission remains in Airtable.</div></aside><main>${content}</main></div><script>document.querySelectorAll('[data-filter]').forEach(input=>input.addEventListener('input',()=>document.querySelectorAll(input.dataset.filter).forEach(row=>row.hidden=!row.dataset.search.includes(input.value.toLowerCase()))));</script></body></html>`;
+  const current = Object.hasOwn(tabLabels, active) ? active : 'overview';
+  return windowPage({
+    title: `Waypoint Admin - ${tabLabels[current]}`,
+    body: `<aside class="sidebar"><nav class="nav">${Object.entries(tabLabels).map(([tab, label]) => nav(tab, current, label, counts[tab])).join('')}</nav></aside><main>${content}</main>`,
+    status: ['Provider time is distinct from eligible and reviewer-approved time.', 'Final Unified YSWS submission remains in Airtable.'],
+    after: `<script>document.querySelectorAll('[data-filter]').forEach(input=>input.addEventListener('input',()=>document.querySelectorAll(input.dataset.filter).forEach(row=>row.hidden=!row.dataset.search.includes(input.value.toLowerCase()))));</script>`,
+  });
 }
 
 function overviewPage(state) {
