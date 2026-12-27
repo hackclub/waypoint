@@ -49,7 +49,7 @@ test('website join uses OAuth and redirects a successfully authenticated account
   const callback = new URL(`${base}/auth/callback`);
   callback.searchParams.set('code', 'test-code');
   callback.searchParams.set('state', authorize.searchParams.get('state'));
-  const result = await fetch(callback, { redirect: 'manual' });
+  const result = await fetch(callback, { redirect: 'manual', headers: { Cookie: join.headers.get('set-cookie').split(';')[0] } });
   assert.equal(result.status, 302);
   assert.equal(result.headers.get('location'), 'https://hackclub.slack.com/app_redirect?channel=C0ASG1GCBA8');
 });

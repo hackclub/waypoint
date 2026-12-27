@@ -1,6 +1,6 @@
 import { config, integrationStatus } from './config.mjs';
 import { field } from './lib/airtable.mjs';
-import { slack } from './lib/slack.mjs';
+import { escapeMrkdwn, slack } from './lib/slack.mjs';
 import { isConfigured, markReminder, reminderCandidates } from './lib/store.mjs';
 
 async function deliverReminders() {
@@ -12,7 +12,7 @@ async function deliverReminders() {
     const opened = await slack('conversations.open', { users: userId });
     await slack('chat.postMessage', {
       channel: opened.channel.id,
-      text: `Your Waypoint robot (${projects}) has been quiet for a bit. Use /waypoint when you are ready for the next PCB, chassis, or software step.`,
+      text: `Your Waypoint robot (${escapeMrkdwn(projects)}) has been quiet for a bit. Use /waypoint when you are ready for the next PCB, chassis, or software step.`,
     });
     await markReminder(candidate.user.id);
   }

@@ -50,7 +50,7 @@ export const config = {
     authorizationUrl: optional('HACK_CLUB_AUTHORIZATION_URL'),
     tokenUrl: optional('HACK_CLUB_TOKEN_URL'),
     userInfoUrl: optional('HACK_CLUB_USERINFO_URL'),
-    scopes: optional('HACK_CLUB_AUTH_SCOPES', 'openid profile email'),
+    scopes: optional('HACK_CLUB_AUTH_SCOPES', 'openid profile email slack_id verification_status'),
   },
   hackatime: {
     clientId: optional('HACKATIME_CLIENT_ID'),

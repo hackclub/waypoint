@@ -79,7 +79,7 @@ export async function upsertUserFromSlack({ slackId, name = '', email = '', hack
     ...(email && { Email: email }),
     ...(hackClubId && { 'Hack Club ID': hackClubId }),
     ...(eligibility !== undefined && { Eligibility: eligibility }),
-    ...(hackatimeUserId && { 'Hackatime User ID': hackatimeUserId }),
+    ...(hackatimeUserId && { 'Hackatime User ID': String(hackatimeUserId) }),
     ...(hackatimeToken !== undefined && { 'Hackatime Token': encryptSecret(config.appSecret, hackatimeToken) }),
     ...(lapseToken !== undefined && { 'Lapse Token': encryptSecret(config.appSecret, lapseToken) }),
     ...(existing ? {} : { 'Joined At': now(), 'First Seen At': now() }),

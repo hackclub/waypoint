@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 
 import { config, integrationStatus } from './config.mjs';
 import { dialogue, pickDialogue } from './lib/copy.mjs';
-import { readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
+import { hmac, readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { adminPage, escapeHtml } from './lib/html.mjs';
 import { emoji } from './lib/emoji.mjs';
 import { accountModal, appHomeBlocks, button, categoryStartModal, escapeMrkdwn, isWaypointChannel, lapseAttachmentModal, linkAction, loadingModal, missionControlModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, selected, sessionStartedModal, settingsModal, slack, slackGet, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, value, waypointDashboard, workHistoryModal } from './lib/slack.mjs';
@@ -61,6 +61,29 @@ async function getCachedParticipantState(slackId, { fresh = false } = {}) {
   return value;
 }
 
+// Applied to every response. The stricter admin policy is set on its own pages.
+const securityHeaders = {
+  'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  ...(config.publicUrl.startsWith('https://') && { 'Strict-Transport-Security': 'max-age=31536000' }),
+};
+
+// Participant text is escaped, but admin pages hold PII: only our own nonce'd
+// script may run, and nothing on the page may load from or send to elsewhere.
+function sendAdminPage(response, html) {
+  const nonce = crypto.randomBytes(16).toString('base64');
+  return send(response, 200, html.replaceAll('<script>', `<script nonce="${nonce}">`), {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+  });
+}
+
+class RequestError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
 function send(response, status, body = '', headers = {}) {
   response.writeHead(status, { 'Cache-Control': 'no-store', ...headers });
   response.end(body);
@@ -72,9 +95,11 @@ function json(response, status, value) {
 
 async function rawBody(request) {
   const chunks = [];
+  let bytes = 0;
   for await (const chunk of request) {
     chunks.push(chunk);
-    if (Buffer.concat(chunks).length > 1_000_000) throw new Error('Request body is too large');
+    bytes += chunk.length;
+    if (bytes > 1_000_000) throw new RequestError(413, 'Request body is too large');
   }
   return Buffer.concat(chunks).toString('utf8');
 }
@@ -114,7 +139,7 @@ function selectedOptions(state, block, action = 'value') {
 
 function cookie(request, name) {
   const part = (request.headers.cookie || '').split(';').map((item) => item.trim()).find((item) => item.startsWith(`${name}=`));
-  return part ? decodeURIComponent(part.slice(name.length + 1)) : '';
+  try { return part ? decodeURIComponent(part.slice(name.length + 1)) : ''; } catch { return ''; }
 }
 
 function cookieHeader(name, value, maxAge = 60 * 60 * 8) {
@@ -172,10 +197,36 @@ function identity(profile) {
   return { hackClubId: String(profile.sub || profile.id || profile.user_id || ''), email: profile.email || '', name: profile.name || profile.preferred_username || '', eligibility };
 }
 
-function dashboardToken(userId) { return signedToken(config.appSecret, { type: 'admin_session', userId }, 60 * 60 * 8); }
+function dashboardToken(userId, email) { return signedToken(config.appSecret, { type: 'admin_session', userId, email }, 60 * 60 * 8); }
+
+// Browser sign-ins must finish in the browser that started them. The cookie
+// holds a random value and the signed state holds the same value.
+const loginCookie = 'waypoint_login';
+function startBrowserLogin(response, payload) {
+  const browser = crypto.randomBytes(24).toString('base64url');
+  return send(response, 302, '', { Location: authUrl(signedToken(config.appSecret, { ...payload, browser }, 10 * 60)), 'Set-Cookie': cookieHeader(loginCookie, browser, 10 * 60) });
+}
+
+// Connect links are signed for one Slack member, but anyone can be sent a link.
+// The provider must confirm that the person who signed in is that same member;
+// otherwise their account and personal data would attach to someone else.
+function refuseMismatchedAccount(response, provider, reason) {
+  console.warn('Refused an account connection for a different or unverifiable Slack member.', { provider, reason });
+  return send(response, 403, connectedPage(`This ${provider} account could not be matched to the Slack account that opened the link, so nothing was connected. Run /waypoint in Slack and connect your own account. If it is your account, check that ${provider} is linked to your Hack Club Slack.`), { 'Content-Type': 'text/html; charset=utf-8' });
+}
+
+async function providerProfile(provider, url, accessToken) {
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  if (!response.ok) throw new Error(`${provider} profile request failed (${response.status})`);
+  return response.json();
+}
+
+// The state is visible in the browser, so it carries only a nonce. The PKCE
+// verifier is derived from it with the app secret and stays on the server.
+const lapseCodeVerifier = (nonce) => hmac(config.appSecret, `lapse-pkce:${nonce}`);
 
 function connectionUrl(kind, slackId) {
-  const state = signedToken(config.appSecret, { type: kind, slackId, ...(kind === 'lapse' && { codeVerifier: crypto.randomBytes(32).toString('base64url') }) }, 10 * 60);
+  const state = signedToken(config.appSecret, { type: kind, slackId, ...(kind === 'lapse' && { nonce: crypto.randomBytes(32).toString('base64url') }) }, 10 * 60);
   return kind === 'auth' ? authUrl(state) : kind === 'hackatime' ? hackatimeUrl(state) : absolute(`/lapse/connect?state=${encodeURIComponent(state)}`);
 }
 
@@ -309,7 +360,7 @@ async function publishSession(session, user, project) {
   if (!primaryChannel && !fallbackChannel) throw new Error('No Waypoint community channel is configured. Ask an administrator to set SLACK_COMMUNITY_CHANNEL_ID.');
   const focus = field(session, 'Focus');
   const message = {
-    text: `${field(project, 'Project Name')} ${focus} build session`,
+    text: `${escapeMrkdwn(field(project, 'Project Name'))} ${focus} build session`,
     blocks: publicSessionBlocks({ slackId: field(user, 'Slack ID'), robotName: field(project, 'Project Name'), focus, goal: field(session, 'Goal'), guideUrl: guideFor(focus), lapseUrl: ['pcb', 'chassis'].includes(focus) ? config.lapseRecordingUrl : '', sessionId: session.id }),
   };
   let posted;
@@ -555,6 +606,8 @@ async function handleAction(body) {
   const participantState = await getCachedParticipantState(body.user.id);
   const { user, projects = [], project, activeSession } = participantState;
   const actionId = action.action_id;
+  // Menus opened before a pause still have working buttons.
+  if (participantState.stage === 'BLOCKED' && !/^wp_(open_home|refresh_state|settings|account_menu|(confirm_)?disconnect)/.test(actionId)) return openModal(body, viewForState(participantState, body.user.id));
   const actionValue = action.selected_option?.value || action.value;
   if (actionId === 'wp_begin_onboarding') {
     await store.updateOnboarding(user.id, 'NEEDS_AUTH');
@@ -584,7 +637,7 @@ async function handleAction(body) {
       return refreshSurface(body.user.id, inModal(body) ? body.view.id : '');
     } catch (error) {
       await store.markSessionPublishFailed(session.id, error.message);
-      return showNotice(body, { title: 'Could not recover session', text: `${error.message}\n\nyour session is still saved. try recovery again after the channel setup is fixed, or cancel it.` });
+      return showNotice(body, { title: 'Could not recover session', text: 'your session is still saved. try recovery again in a little while, or cancel it.' });
     }
   }
   if (actionId === 'wp_confirm_cancel') {
@@ -715,6 +768,10 @@ async function handleView(body) {
   const state = await getParticipantState(body.user.id);
   const { user } = state;
   if (!user) return;
+  if (state.stage === 'BLOCKED') {
+    if (body.view?.id && callback !== 'wp_attach_lapse' && callback !== 'wp_mission_control') await slack('views.update', { view_id: body.view.id, view: viewForState(state, body.user.id) });
+    return;
+  }
   if (callback === 'wp_mission_control') {
     const session = state.activeSession;
     if (!session || !activeSessionStatus(session)) return;
@@ -824,9 +881,10 @@ async function publishHome(slackId) {
   await slack('views.publish', { user_id: slackId, view: { type: 'home', blocks: appHomeBlocks(state) } });
 }
 
-async function handleAuthCallback(url, response) {
+async function handleAuthCallback(request, url, response) {
   const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
-  if (!state || !['auth', 'admin_login', 'website_join'].includes(state.type) || !url.searchParams.get('code')) return send(response, 400, 'This sign-in link is invalid or expired. Return to Waypoint and try again.');
+  const startedElsewhere = state && state.type !== 'auth' && !(state.browser && secureEqual(cookie(request, loginCookie), state.browser));
+  if (!state || startedElsewhere || !['auth', 'admin_login', 'website_join'].includes(state.type) || !url.searchParams.get('code')) return send(response, 400, 'This sign-in link is invalid or expired. Return to Waypoint and try again.');
   let token;
   try {
     token = await oauthToken('Hack Club Auth', config.auth.tokenUrl, { grant_type: 'authorization_code', code: url.searchParams.get('code'), redirect_uri: absolute('/auth/callback'), client_id: config.auth.clientId, client_secret: config.auth.clientSecret });
@@ -834,14 +892,15 @@ async function handleAuthCallback(url, response) {
     console.error('Hack Club Auth callback token exchange failed', { reason: error.message });
     return send(response, 502, connectedPage('Hack Club Auth could not connect just now. Return to Slack and try connecting it again.'));
   }
-  const profileResponse = await fetch(config.auth.userInfoUrl, { headers: { Authorization: `Bearer ${token.access_token}` } });
-  if (!profileResponse.ok) throw new Error(`Hack Club Auth userinfo failed (${profileResponse.status})`);
-  const profile = identity(await profileResponse.json());
+  const account = await providerProfile('Hack Club Auth', config.auth.userInfoUrl, token.access_token);
+  const profile = identity(account);
   if (state.type === 'website_join') {
     if (!profile.hackClubId) return send(response, 502, 'Hack Club Auth did not return an account. Please try joining Waypoint again.');
     return send(response, 302, '', { Location: 'https://hackclub.slack.com/app_redirect?channel=C0ASG1GCBA8' });
   }
   if (state.type === 'auth') {
+    if (!account.slack_id) return refuseMismatchedAccount(response, 'Hack Club Auth', 'No slack_id claim. Confirm the slack_id scope is enabled on the Auth app and in HACK_CLUB_AUTH_SCOPES.');
+    if (account.slack_id !== state.slackId) return refuseMismatchedAccount(response, 'Hack Club Auth', 'Different Slack member.');
     const user = await store.upsertUserFromSlack({ slackId: state.slackId, ...profile });
     await store.updateOnboarding(user.id, 'NEEDS_HACKATIME');
     await store.recordEvent({ type: 'hack_club_auth_connected', slackId: state.slackId });
@@ -849,9 +908,9 @@ async function handleAuthCallback(url, response) {
     await refreshSurface(state.slackId).catch((error) => console.error('Unable to refresh open Waypoint view after Hack Club Auth', error));
     return send(response, 200, connectedPage('Hack Club Auth is connected. You can close this window and return to Slack.'), { 'Content-Type': 'text/html; charset=utf-8' });
   }
-  if (!profile.email || !config.admins.has(profile.email.toLowerCase())) return send(response, 403, 'This Hack Club account is not authorized to administer Waypoint.');
+  if (!profile.email || account.email_verified !== true || !config.admins.has(profile.email.toLowerCase())) return send(response, 403, 'This Hack Club account is not authorized to administer Waypoint.');
   const user = await store.upsertUserFromSlack({ slackId: `admin:${profile.hackClubId}`, ...profile });
-  return send(response, 302, '', { Location: state.returnTo || '/admin', 'Set-Cookie': cookieHeader('waypoint_admin', dashboardToken(user.id)) });
+  return send(response, 302, '', { Location: state.returnTo || '/admin', 'Set-Cookie': cookieHeader('waypoint_admin', dashboardToken(user.id, profile.email.toLowerCase())) });
 }
 
 async function handleHackatimeCallback(url, response) {
@@ -860,7 +919,13 @@ async function handleHackatimeCallback(url, response) {
   const token = await oauthToken('Hackatime', 'https://hackatime.hackclub.com/oauth/token', { grant_type: 'authorization_code', code: url.searchParams.get('code'), redirect_uri: absolute('/hackatime/callback'), client_id: config.hackatime.clientId, client_secret: config.hackatime.clientSecret });
   const user = await store.getUserBySlack(state.slackId);
   if (!user) return send(response, 400, 'Connect Hack Club Auth from Slack before connecting Hackatime.');
-  const updated = await store.upsertUserFromSlack({ slackId: state.slackId, hackatimeToken: token.access_token });
+  const account = await providerProfile('Hackatime', 'https://hackatime.hackclub.com/api/v1/authenticated/me', token.access_token);
+  // Hackatime accounts made without Slack can still match on the email address
+  // Hack Club Auth already verified for this member.
+  const email = String(field(user, 'Email')).toLowerCase();
+  const matches = account.slack_id ? account.slack_id === state.slackId : Boolean(email) && (account.emails || []).some((item) => String(item).toLowerCase() === email);
+  if (!matches) return refuseMismatchedAccount(response, 'Hackatime', account.slack_id ? 'Different Slack member.' : 'No Slack ID and no matching email.');
+  const updated = await store.upsertUserFromSlack({ slackId: state.slackId, hackatimeToken: token.access_token, hackatimeUserId: account.id });
   await store.updateOnboarding(updated.id, 'NEEDS_LAPSE');
   await store.recordEvent({ type: 'hackatime_connected', slackId: state.slackId });
   await publishHome(state.slackId).catch((error) => console.error('Unable to refresh Slack home after Hackatime', error));
@@ -870,7 +935,7 @@ async function handleHackatimeCallback(url, response) {
 
 async function handleLapseConnect(url, response) {
   const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
-  if (!state || state.type !== 'lapse' || !state.codeVerifier || !integrationStatus().lapse) return send(response, 400, 'This Lapse connection link is invalid, expired, or not configured.');
+  if (!state || state.type !== 'lapse' || !state.nonce || !integrationStatus().lapse) return send(response, 400, 'This Lapse connection link is invalid, expired, or not configured.');
   const authorizeUrl = new URL(`${config.lapse.apiUrl}/auth/authorize`);
   authorizeUrl.search = new URLSearchParams({
     client_id: config.lapse.clientId,
@@ -878,7 +943,7 @@ async function handleLapseConnect(url, response) {
     response_type: 'code',
     scope: 'timelapse:read user:read',
     state: url.searchParams.get('state'),
-    code_challenge: crypto.createHash('sha256').update(state.codeVerifier).digest('base64url'),
+    code_challenge: crypto.createHash('sha256').update(lapseCodeVerifier(state.nonce)).digest('base64url'),
     code_challenge_method: 'S256',
   }).toString();
   return send(response, 302, '', { Location: authorizeUrl.toString() });
@@ -886,17 +951,24 @@ async function handleLapseConnect(url, response) {
 
 async function handleLapseCallback(url, response) {
   const state = readSignedToken(config.appSecret, url.searchParams.get('state'));
-  if (!state || state.type !== 'lapse' || !state.codeVerifier || !url.searchParams.get('code')) return send(response, 400, 'Lapse authorization was not completed.');
+  if (!state || state.type !== 'lapse' || !state.nonce || !url.searchParams.get('code')) return send(response, 400, 'Lapse authorization was not completed.');
   const token = await oauthToken('Lapse', `${config.lapse.apiUrl}/auth/token`, {
     grant_type: 'authorization_code',
     code: url.searchParams.get('code'),
     redirect_uri: absolute('/lapse/callback'),
     client_id: config.lapse.clientId,
     client_secret: config.lapse.clientSecret,
-    code_verifier: state.codeVerifier,
+    code_verifier: lapseCodeVerifier(state.nonce),
   });
   const user = await store.getUserBySlack(state.slackId);
   if (!user) return send(response, 400, 'Connect Hack Club Auth from Slack before connecting Lapse.');
+  const body = await providerProfile('Lapse', `${config.lapse.apiUrl}/user/myself`, token.access_token);
+  const account = body?.data?.user || body?.user || {};
+  // Lapse accounts without a Slack ID can match on the Hackatime account that
+  // was verified for this member in the previous step.
+  const hackatimeId = String(field(user, 'Hackatime User ID'));
+  const matches = account.slackId ? account.slackId === state.slackId : Boolean(hackatimeId) && String(account.hackatimeId || '') === hackatimeId;
+  if (!matches) return refuseMismatchedAccount(response, 'Lapse', account.slackId ? 'Different Slack member.' : 'No Slack ID and no matching Hackatime account.');
   const updated = await store.upsertUserFromSlack({ slackId: state.slackId, lapseToken: token.access_token });
   await store.updateOnboarding(updated.id, (await store.projectsForUser(updated.id)).length ? 'COMPLETE' : 'NEEDS_PROJECT');
   await store.recordEvent({ type: 'lapse_connected', slackId: state.slackId });
@@ -907,7 +979,8 @@ async function handleLapseCallback(url, response) {
 
 function adminUser(request) {
   const session = readSignedToken(config.appSecret, cookie(request, 'waypoint_admin'));
-  return session?.type === 'admin_session' && session.userId ? session : null;
+  // Check the list on every request so removing an administrator is immediate.
+  return session?.type === 'admin_session' && session.userId && config.admins.has(session.email) ? session : null;
 }
 
 function adminCsrf(userId) { return signedToken(config.appSecret, { type: 'csrf', userId }, 60 * 30); }
@@ -918,40 +991,45 @@ function validAdminCsrf(admin, token) {
 }
 
 async function serveStatic(request, response, pathname) {
-  const decoded = decodeURIComponent(pathname);
+  let decoded;
+  try { decoded = decodeURIComponent(pathname); } catch { return send(response, 400, 'Bad request'); }
   const candidate = path.resolve(staticRoot, `.${decoded === '/' ? '/index.html' : decoded}`);
-  if (!candidate.startsWith(staticRoot)) return send(response, 403, 'Forbidden');
+  if (candidate !== staticRoot && !candidate.startsWith(staticRoot + path.sep)) return send(response, 403, 'Forbidden');
   let target = candidate;
   if (existsSync(target) && (await stat(target)).isDirectory()) target = path.join(target, 'index.html');
   if (!existsSync(target)) return send(response, 404, 'Not found');
   response.writeHead(200, { 'Content-Type': mime[path.extname(target)] || 'application/octet-stream', 'Cache-Control': target.endsWith('.html') ? 'no-cache' : 'public, max-age=31536000, immutable' });
-  createReadStream(target).pipe(response);
+  createReadStream(target).on('error', (error) => { console.error('Static file read failed', error); response.destroy(); }).pipe(response);
 }
 
 async function handler(request, response) {
-  const url = new URL(request.url, config.publicUrl);
+  for (const [name, value] of Object.entries(securityHeaders)) response.setHeader(name, value);
   try {
-    if (request.method === 'GET' && url.pathname === '/healthz') return json(response, 200, { ok: true, integrations: integrationStatus(), storage: store.isConfigured() ? 'airtable' : 'unconfigured' });
+    // Request targets are attacker-controlled and may not parse. Keep this
+    // inside the try block: a rejected handler would stop the whole process.
+    if (!URL.canParse(request.url, config.publicUrl)) return send(response, 400, 'Bad request');
+    const url = new URL(request.url, config.publicUrl);
+    if (request.method === 'GET' && url.pathname === '/healthz') return json(response, 200, { ok: true });
     if (request.method === 'GET' && url.pathname === '/auth/login') {
       if (!integrationStatus().auth || !config.appSecret) return send(response, 503, 'Hack Club Auth is not configured.');
-      return send(response, 302, '', { Location: authUrl(signedToken(config.appSecret, { type: 'admin_login', returnTo: '/admin' }, 600)) });
+      return startBrowserLogin(response, { type: 'admin_login', returnTo: '/admin' });
     }
     if (request.method === 'GET' && url.pathname === '/join') {
       if (!integrationStatus().auth || !config.appSecret) return send(response, 503, 'Waypoint joining is being configured. Please try again shortly.');
-      return send(response, 302, '', { Location: authUrl(signedToken(config.appSecret, { type: 'website_join' }, 10 * 60)) });
+      return startBrowserLogin(response, { type: 'website_join' });
     }
     // Await route handlers so their failures stay inside this try/catch. Returning
     // their promise directly lets a rejected callback escape Node's HTTP handler
     // and can terminate the process (for example when a downstream integration is
     // temporarily misconfigured).
-    if (request.method === 'GET' && url.pathname === '/auth/callback') return await handleAuthCallback(url, response);
+    if (request.method === 'GET' && url.pathname === '/auth/callback') return await handleAuthCallback(request, url, response);
     if (request.method === 'GET' && url.pathname === '/hackatime/callback') return await handleHackatimeCallback(url, response);
     if (request.method === 'GET' && url.pathname === '/lapse/connect') return await handleLapseConnect(url, response);
     if (request.method === 'GET' && url.pathname === '/lapse/callback') return await handleLapseCallback(url, response);
     if (request.method === 'GET' && url.pathname === '/admin') {
       const admin = adminUser(request);
       if (!admin) return send(response, 302, '', { Location: '/auth/login' });
-      return send(response, 200, adminPage({
+      return sendAdminPage(response, adminPage({
         overview: await store.listAdminOverview(),
         csrf: adminCsrf(admin.userId),
         tab: url.searchParams.get('tab'),
@@ -959,7 +1037,7 @@ async function handler(request, response) {
         selectedParticipant: url.searchParams.get('participant'),
         selectedSession: url.searchParams.get('session'),
         integrations: integrationStatus(),
-      }), { 'Content-Type': 'text/html; charset=utf-8' });
+      }));
     }
     if (request.method === 'GET' && /^\/admin\/participants\/[^/]+\/preview$/.test(url.pathname)) {
       const admin = adminUser(request);
@@ -968,7 +1046,7 @@ async function handler(request, response) {
       if (!user || String(field(user, 'Slack ID')).startsWith('admin:')) return send(response, 404, 'Participant not found');
       const state = await getParticipantState(field(user, 'Slack ID'));
       const view = ['READY_TO_BUILD', 'ACTIVE_SESSION'].includes(state.stage) ? missionControlModal(state, { guidesUrl: config.guidesUrl, npsUrl: config.npsUrl }) : onboardingModal(state, { guidesUrl: config.guidesUrl });
-      return send(response, 200, `<!doctype html><title>ROSie preview</title><pre>${escapeHtml(JSON.stringify(view, null, 2))}</pre>`, { 'Content-Type': 'text/html; charset=utf-8' });
+      return sendAdminPage(response, `<!doctype html><title>ROSie preview</title><pre>${escapeHtml(JSON.stringify(view, null, 2))}</pre>`);
     }
     if (request.method === 'POST' && /^\/admin\/projects\/[^/]+\/review$/.test(url.pathname)) {
       const admin = adminUser(request);
@@ -1129,7 +1207,8 @@ async function handler(request, response) {
             if (attachingLapse) {
               const metadata = JSON.parse(body.view.private_metadata || '{}');
               const session = metadata.sessionId ? await store.getSession(metadata.sessionId).catch(() => null) : null;
-              if (session && activeSessionStatus(session)) {
+              const owner = session ? (await completionContext(session).catch(() => ({}))).user : null;
+              if (session && activeSessionStatus(session) && field(owner, 'Slack ID') === body.user.id) {
                 await store.updateCompletion(session.id, { 'Completion Error': error.message }).catch(() => undefined);
                 await renderCompletionWaiting(await store.getSession(session.id), 'I could not attach that Lapse recording just now. Try Attach Lapse again.').catch(console.error);
               }
@@ -1161,10 +1240,12 @@ async function handler(request, response) {
       await store.recordEvent({ type: 'fillout_submission_received', metadata: { id: event.submissionId || event.id || '', receivedKeys: Object.keys(event) } });
       return json(response, 202, { ok: true });
     }
-    if (request.method === 'GET' || request.method === 'HEAD') return serveStatic(request, response, url.pathname);
+    if (request.method === 'GET' || request.method === 'HEAD') return await serveStatic(request, response, url.pathname);
     return send(response, 405, 'Method not allowed');
   } catch (error) {
     console.error(error);
+    if (response.headersSent) return response.destroy();
+    if (error instanceof RequestError) return send(response, error.status, error.message, { Connection: 'close' });
     return json(response, 500, { error: 'Internal server error', detail: process.env.NODE_ENV === 'development' ? error.message : undefined });
   }
 }

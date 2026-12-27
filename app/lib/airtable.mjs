@@ -10,7 +10,10 @@ function assertReady() {
   if (!airtableReady()) throw new Error('Airtable is not configured. Set AIRTABLE_TOKEN and AIRTABLE_BASE_ID.');
 }
 
+// Record IDs can come from URLs and Slack payloads. Anything but a plain ID
+// could otherwise address a different table through the same Airtable token.
 function urlFor(table, recordId = '') {
+  if (recordId && !/^rec[A-Za-z0-9]+$/.test(recordId)) throw new Error('Invalid Airtable record ID.');
   return `${apiRoot}/${encodeURIComponent(config.airtable.baseId)}/${encodeURIComponent(table)}${recordId ? `/${recordId}` : ''}`;
 }
 

@@ -23,6 +23,7 @@ before(async () => {
       PORT: String(port),
       PUBLIC_URL: base,
       WAYPOINT_APP_SECRET: secret,
+      WAYPOINT_ADMIN_EMAILS: 'admin@example.com',
       HACK_CLUB_AUTH_CLIENT_ID: 'client',
       HACK_CLUB_AUTH_CLIENT_SECRET: 'client-secret',
       HACK_CLUB_AUTHORIZATION_URL: 'http://127.0.0.1:1/authorize',
@@ -50,11 +51,11 @@ const postAction = (token, csrf) => fetch(`${base}/admin/participants/recUser/ac
 async function loginState() {
   const response = await fetch(`${base}/auth/login`, { redirect: 'manual' });
   assert.equal(response.status, 302);
-  return new URL(response.headers.get('location')).searchParams.get('state');
+  return { state: new URL(response.headers.get('location')).searchParams.get('state'), cookie: response.headers.get('set-cookie').split(';')[0] };
 }
 
 test('the public login state cannot be replayed as an admin session', async () => {
-  const state = await loginState();
+  const { state } = await loginState();
   const response = await getAdmin(state);
   assert.equal(response.status, 302);
   assert.equal(response.headers.get('location'), '/auth/login');
@@ -62,7 +63,7 @@ test('the public login state cannot be replayed as an admin session', async () =
 });
 
 test('admin sessions without a user or with another token type are rejected', async () => {
-  const payloads = [{ type: 'admin_session' }, { type: 'admin', returnTo: '/admin' }, { type: 'admin', userId: 'recAdmin' }, { type: 'csrf', userId: 'recAdmin' }];
+  const payloads = [{ type: 'admin_session' }, { type: 'admin_session', userId: 'recAdmin' }, { type: 'admin', returnTo: '/admin' }, { type: 'admin', userId: 'recAdmin' }, { type: 'csrf', userId: 'recAdmin' }];
   for (const payload of payloads) {
     const response = await getAdmin(signedToken(secret, payload));
     assert.equal(response.status, 302, JSON.stringify(payload));
@@ -71,7 +72,7 @@ test('admin sessions without a user or with another token type are rejected', as
 });
 
 test('admin mutations require a CSRF token for the same admin', async () => {
-  const session = signedToken(secret, { type: 'admin_session', userId: 'recAdmin' });
+  const session = signedToken(secret, { type: 'admin_session', userId: 'recAdmin', email: 'admin@example.com' });
   assert.equal((await postAction(session, signedToken(secret, { type: 'csrf', userId: 'recAdmin' }))).status, 400);
   for (const csrf of ['', session, signedToken(secret, { type: 'csrf' }), signedToken(secret, { type: 'csrf', userId: 'recOther' })]) {
     assert.equal((await postAction(session, csrf)).status, 403);
@@ -79,7 +80,8 @@ test('admin mutations require a CSRF token for the same admin', async () => {
 });
 
 test('the OAuth callback accepts login state but not a session token', async () => {
-  const callback = (state) => fetch(`${base}/auth/callback?code=test&state=${encodeURIComponent(state)}`, { redirect: 'manual' });
+  const callback = (state, cookie = '') => fetch(`${base}/auth/callback?code=test&state=${encodeURIComponent(state)}`, { redirect: 'manual', headers: { Cookie: cookie } });
   assert.equal((await callback(signedToken(secret, { type: 'admin_session', userId: 'recAdmin' }))).status, 400);
-  assert.notEqual((await callback(await loginState())).status, 400);
+  const login = await loginState();
+  assert.notEqual((await callback(login.state, login.cookie)).status, 400);
 });
