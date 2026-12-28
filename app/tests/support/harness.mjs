@@ -26,6 +26,8 @@ export async function startHarness(env = {}) {
   const airtable = { primaryField: 'Slack ID' };
   // OAuth code -> the profile each provider returns for that account.
   const accounts = {};
+  // OAuth codes the server has exchanged. Real providers accept each one once.
+  const usedCodes = [];
   let nextId = 1;
   const table = (name) => (tables[name] ||= new Map());
   const seed = (name, id, fields) => { table(name).set(id, { id, fields: { ...fields } }); return id; };
@@ -68,7 +70,7 @@ export async function startHarness(env = {}) {
       lapse.requests += 1;
       if (lapse.refusals > 0) { lapse.refusals -= 1; response.writeHead(429, { 'Content-Type': 'text/html' }); return response.end('<html>checkpoint</html>'); }
     }
-    if (path.endsWith('token')) return json(response, { access_token: new URLSearchParams(raw).get('code') });
+    if (path.endsWith('token')) { const code = new URLSearchParams(raw).get('code'); usedCodes.push(code); return json(response, { access_token: code }); }
     const account = accounts[token] || {};
     if (path === 'oauth/userinfo') return json(response, account.auth || {});
     if (path === 'api/v1/authenticated/me') return json(response, account.hackatime || {});
@@ -113,5 +115,5 @@ export async function startHarness(env = {}) {
   const slackPost = (path, body, { secret = signingSecret, timestamp = Math.floor(Date.now() / 1000) } = {}) => fetch(`${base}${path}`, { method: 'POST', headers: { 'x-slack-request-timestamp': String(timestamp), 'x-slack-signature': `v0=${hmac(secret, `v0:${timestamp}:${body}`)}` }, body });
   const interact = async (payload) => { const response = await slackPost('/slack/interactions', new URLSearchParams({ payload: JSON.stringify(payload) }).toString()); await new Promise((resolve) => setTimeout(resolve, 250)); return response; };
   const stop = async () => { if (server.exitCode === null && server.signalCode === null) { const exited = once(server, 'exit'); server.kill(); await exited; } mock.close(); mock.closeAllConnections(); };
-  return { base, server, tables, table, seed, accounts, slackCalls, slackReplies, airtablePaths, airtableRefusals, airtable, lapse, rawRequest, alive, slackPost, interact, stop, log: () => output };
+  return { base, server, tables, table, seed, accounts, usedCodes, slackCalls, slackReplies, airtablePaths, airtableRefusals, airtable, lapse, rawRequest, alive, slackPost, interact, stop, log: () => output };
 }

@@ -242,6 +242,11 @@ function refuseMismatchedAccount(response, provider, reason) {
   return send(response, 403, connectedPage(`This ${provider} account could not be matched to the Slack account that opened the link, so nothing was connected. Run /waypoint in Slack and connect your own account. If it is your account, check that ${provider} is linked to your Hack Club Slack.`), { 'Content-Type': 'text/html; charset=utf-8' });
 }
 
+// macOS opens the page a sign-in returns to a second time to draw a link preview.
+// Sign-in codes work once, so a preview must never reach the code that uses them.
+const linkPreview = /facebookexternalhit|Facebot|Twitterbot|Slackbot|Discordbot/i;
+const signInCallbacks = ['/auth/callback', '/hackatime/callback', '/lapse/callback'];
+
 const connectionFailed = (response, provider) => (error) => {
   console.error(`${provider} connection failed`, error);
   if (response.headersSent) return response.destroy();
@@ -1325,6 +1330,7 @@ async function handler(request, response) {
       if (!integrationStatus().auth || !config.appSecret) return send(response, 503, 'Waypoint joining is being configured. Please try again shortly.');
       return startBrowserLogin(response, { type: 'website_join' });
     }
+    if (request.method === 'GET' && signInCallbacks.includes(url.pathname) && linkPreview.test(request.headers['user-agent'] || '')) return send(response, 200, connectedPage('Finish signing in from your browser.'), { 'Content-Type': 'text/html; charset=utf-8' });
     // Await route handlers so their failures stay inside this try/catch. Returning
     // their promise directly lets a rejected callback escape Node's HTTP handler
     // and can terminate the process (for example when a downstream integration is

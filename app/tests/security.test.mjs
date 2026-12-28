@@ -73,6 +73,21 @@ test('the owner can still connect all three accounts', async () => {
   assert.equal((await callback('lapse', link('lapse', 'UATTACKER', { nonce: 'n' }), 'attacker')).status, 200);
   assert.ok(user('recAttacker')['Hackatime Token'].startsWith('v1.')); assert.ok(user('recAttacker')['Lapse Token'].startsWith('v1.'));
 });
+test('a link preview of a sign-in page does not use up the code or connect anything', async () => {
+  // What macOS sends when it draws a preview of the page a sign-in returned to.
+  const preview = { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0' };
+  const safari = { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15' };
+  for (const provider of ['auth', 'hackatime', 'lapse']) {
+    const state = link(provider, 'UATTACKER', { nonce: 'n' });
+    app.usedCodes.length = 0; app.airtablePaths.length = 0;
+    const previewed = await callback(provider, state, 'attacker', preview);
+    assert.equal(previewed.status, 200, provider); assert.doesNotMatch(await previewed.text(), /is connected/, provider);
+    assert.deepEqual([app.usedCodes, app.airtablePaths], [[], []], provider);
+    const signedIn = await callback(provider, state, 'attacker', safari);
+    assert.equal(signedIn.status, 200, provider); assert.match(await signedIn.text(), /is connected/, provider);
+    assert.deepEqual(app.usedCodes, ['attacker'], provider);
+  }
+});
 test('accounts without a Slack ID can link through identities already verified for the same person', async () => {
   app.accounts.attacker.hackatime.slack_id = null; app.accounts.attacker.lapse.slackId = null;
   assert.equal((await callback('hackatime', link('hackatime', 'UATTACKER'), 'attacker')).status, 200);
