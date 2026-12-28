@@ -30,6 +30,8 @@ It has 5 separate 3D printed parts. The main chassis is made up of the lower uni
 
 ![OrphBot CAD](./Renders/Orphbot%20CAD.png)
 
+You can check out the robot on Onshape [here](https://cad.onshape.com/documents/52db6dd6f868806b585a9ee8/w/541c5a1a0b785848dc489444/e/db88b35dd5c033d4c562d16e?renderMode=0&uiState=6b31d3db40d65f35decfb826)!
+
 ## PCB:
 
 Heres what the PCB looks like! It was made in KiCAD.

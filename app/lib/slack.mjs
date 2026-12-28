@@ -487,7 +487,7 @@ export function publicSessionBlocks({ slackId, robotName, focus, goal, sessionSt
   const heading = completed ? `<@${slackId}> finished *${robot}*'s ${stage} build!` : cancelled ? `<@${slackId}> cancelled *${robot}*'s ${stage} build.` : `<@${slackId}> is working on *${robot}*'s ${stage}!`;
   const blocks = [section(heading), divider(), section(`_${escapeMrkdwn(goal || 'your saved build goal')}_`), divider()];
   if (!completed && !cancelled) blocks.push(actions([button('Finish building', 'wp_finish_session', sessionId, 'primary'), guideUrl && linkButton('Open relevant guide', 'wp_open_guide', guideUrl), ['pcb', 'chassis'].includes(String(focus).toLowerCase()) && lapseUrl && linkButton('Start recording', 'wp_open_lapse', lapseUrl), button('Cancel build', 'wp_confirm_cancel', sessionId, 'danger', cancelBuildConfirm())]));
-  else blocks.push(context([completed ? 'this build update is finished!' : 'the build was cancelled; you\'r time is still safe.']));
+  else blocks.push(context([completed ? 'this build update is finished!' : 'the build was canceled; your time is still safe.']));
   return blocks;
 }
 

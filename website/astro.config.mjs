@@ -126,6 +126,7 @@ export default defineConfig({
 					],
 				},
 				{ label: 'Approved Parts', slug: 'guides/approved-parts' },
+				{ label: 'How To Make It Pretty', slug: 'guides/how-to-make-it-pretty' },
 				{ label: 'Submission', slug: 'guides/submission-requirements' },
 				{ label: 'IRL Guide', slug: 'guides/robot-bringup' },
 				{

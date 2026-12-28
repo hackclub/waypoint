@@ -28,9 +28,11 @@ Your case must be entirely 3D printed!
 - 1x 7x7 mm Latching DPDT Push Switch
 
 :::caution[Your Raspberry Pi may be different]
-Because of massive supply chain issues, Raspberry Pis are super hard to come by right now. Your kit will likely contain an equivalent substitute instead.
+Because of massive supply chain issues, Raspberry Pis are super hard to come by right now. Your kit will contain an equivalent substitute instead.
 :::
 &#8203;
+
+The substitute will be released soonish, and its going to be super cool!
 
 ###### Connectors, Power, and Hardware
 

@@ -7,3 +7,4 @@ website/dist/
 .vscode/mcp.json
 # KiCad local history
 .history/
+.vscode/.mcp.json
