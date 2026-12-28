@@ -7,6 +7,10 @@ Welcome to the first part of your robot! This guide takes you from a blank KiCad
 
 For this guide we're using [KiCad](https://www.kicad.org/), an open source PCB design tool.
 
+:::tip[Tip]
+I've put together a bunch of KiCAD resources for this guide that you can find [here](https://github.com/hackclub/waypoint/tree/main/extras)!
+:::
+
 ## Start The Schematic
 
 First, open KiCad and create a project for your robot.
