@@ -59,6 +59,24 @@ test('pressing Finish again completes a build whose save was interrupted', async
   assert.equal(build.Progress, 'routed the board'); assert.equal(build['Lapse Duration Seconds'], 600);
 });
 
+test('a build update sent with a screenshot, or also sent to the channel, finishes the build', async () => {
+  const build = app.table(SESSIONS).get('recBuild').fields;
+  const reply = (event) => app.slackPost('/slack/events', JSON.stringify({ type: 'event_callback', event: { type: 'message', channel_type: 'channel', channel: 'C1', user: owner, ts: '1.3', thread_ts: '1.1', ...event } }));
+  const waiting = { 'Session Status': 'Active', Progress: '', 'Completion Prompt TS': '1.2', 'Completion Reply TS': '', 'Completion State': 'Awaiting update', 'Lapse Timelapse ID': 'lapse1', 'Lapse Duration Seconds': 600 };
+
+  Object.assign(build, waiting);
+  for (const ignored of [{ subtype: 'message_changed', text: 'edited' }, { subtype: 'message_deleted', text: 'gone' }, { subtype: 'file_share', text: '' }, { subtype: 'file_share', text: 'from a bot', bot_id: 'B1' }]) await reply(ignored);
+  await new Promise((resolve) => { setTimeout(resolve, 150); });
+  assert.equal(build['Session Status'], 'Active'); assert.equal(build['Completion Reply TS'], '');
+
+  for (const subtype of ['file_share', 'thread_broadcast']) {
+    Object.assign(build, waiting);
+    await reply({ subtype, text: 'finished the schematic', ...(subtype === 'file_share' && { files: [{ id: 'F1', mimetype: 'image/png' }] }) });
+    await eventually(() => build['Session Status'] === 'Completed');
+    assert.equal(build.Progress, 'finished the schematic'); assert.equal(build['Completion Reply TS'], '1.3');
+  }
+});
+
 test('a menu closed while ROSie works is not an error', async () => {
   app.slackReplies['views.update'] = { ok: false, error: 'not_found' };
   const start = app.log().length;

@@ -588,10 +588,14 @@ async function openLapseAttachment(body, requestedSessionId) {
   }
 }
 
+// Slack marks a reply with an attachment, or one also sent to the channel, with
+// a subtype. Both are still replies. Edits, deletions, and joins are not.
+const replySubtypes = new Set(['file_share', 'thread_broadcast']);
+
 async function handleThreadMessage(event) {
   // Ignore regular conversation immediately. We only inspect a session after a
   // human replies in a Waypoint thread.
-  if (!event || event.subtype || event.bot_id || !event.user || !event.thread_ts || !String(event.text || '').trim()) return;
+  if (!event || (event.subtype && !replySubtypes.has(event.subtype)) || event.bot_id || !event.user || !event.thread_ts || !String(event.text || '').trim()) return;
   // This exact persisted-thread lookup is stricter than a configured channel
   // name or ID. It also supports a fallback channel configured by name, whose
   // incoming event naturally carries a different channel ID.
