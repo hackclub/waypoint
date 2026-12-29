@@ -117,6 +117,18 @@ test('clearing a value sends null, which every Airtable field type accepts', asy
   assert.deepEqual([Email, Eligibility, hackClubId], [null, null, null]);
 });
 
+test('the channel welcome names #waypoint in its notification text and links it in the message', async () => {
+  const member = 'U0NEWBIE12';
+  app.slackReplies['users.info'] = { user: { id: member, real_name: 'New Builder' } };
+  app.slackReplies['conversations.open'] = { channel: { id: 'D1' } };
+  await app.slackPost('/slack/events', JSON.stringify({ type: 'event_callback', event: { type: 'member_joined_channel', channel: 'C1', user: member } }));
+  await eventually(() => calls('chat.postMessage').length === 1);
+  const { channel, text, blocks } = calls('chat.postMessage')[0].body;
+  assert.equal(channel, 'D1');
+  assert.match(text, /run `\/waypoint` in #waypoint and/); assert.doesNotMatch(text, /[<>]/);
+  assert.match(blocks[0].text.text, /run `\/waypoint` in <#C1> and/);
+});
+
 test('thread replies under messages ROSie did not write are ignored without a lookup', async () => {
   const reply = (parent) => app.slackPost('/slack/events', JSON.stringify({ type: 'event_callback', authorizations: [{ user_id: 'U0ROSIE99', is_bot: true }], event: { type: 'message', channel_type: 'channel', channel: 'C1', user: owner, text: 'hello', ts: '2.0', thread_ts: '1.1', parent_user_id: parent } }));
   await reply('U0SOMEONE1'); await new Promise((resolve) => { setTimeout(resolve, 150); });

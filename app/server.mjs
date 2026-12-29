@@ -287,7 +287,7 @@ async function sendWaypointWelcome(event) {
     const opened = await slack('conversations.open', { users: event.user });
     const entry = pickDialogue(dialogue.channelWelcome);
     const message = entry.text.replaceAll('<#CHANNEL>', `<#${config.slack.communityChannelId}>`);
-    await slack('chat.postMessage', { channel: opened.channel.id, text: `${entry.emoji} ${message.replace(/<[^>]+>/g, '')}`, blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `${entry.emoji} ${message}` } }] });
+    await slack('chat.postMessage', { channel: opened.channel.id, text: `${entry.emoji} ${entry.text.replaceAll('<#CHANNEL>', '#waypoint')}`, blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `${entry.emoji} ${message}` } }] });
     await store.markWaypointWelcomeSent(user.id);
     await store.recordEvent({ type: 'waypoint_channel_welcome_sent', slackId: event.user });
   });

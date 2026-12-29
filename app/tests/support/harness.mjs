@@ -55,7 +55,7 @@ export async function startHarness(env = {}) {
       const formula = url.searchParams.get('filterByFormula') || '';
       const person = formula.match(/^FIND\(("[^"]*"),ARRAYJOIN\(\{Participant\}\)\)$/)?.[1];
       const linkedTo = (row) => !person || (row.fields.Participant || []).some((userId) => String(table('Waypoint Users').get(userId)?.fields[airtable.primaryField] ?? '').includes(JSON.parse(person)));
-      const wanted = [...formula.matchAll(/\{([^}]+)\}=("(?:[^"\\]|\\.)*")/g)].map(([, key, value]) => [key, JSON.parse(value)]);
+      const wanted = [...formula.matchAll(/\{([^{}]+)\}=("(?:[^"\\]|\\.)*")/g)].map(([, key, value]) => [key, JSON.parse(value)]);
       return json(response, { records: [...rows.values()].filter((row) => linkedTo(row) && wanted.every(([key, value]) => String(row.fields[key] ?? '') === value)) });
     }
     if (host === 'slack.com') {
