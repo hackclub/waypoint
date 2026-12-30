@@ -28,7 +28,7 @@ export const dialogue = {
   welcome: [{ emoji: emoji.welcome, text: "haii frenn!! i'm ROSie! i'm really bad at finding my way around, so i've decided to build robots that can explore for me. wanna help me make one?" }],
   channelWelcome: [
     { emoji: emoji.rosie, text: 'haii frenn!! welcome to waypoint!\n\nwanna build a robot with me? run /waypoint in <#CHANNEL> and we can get started! :rosie-jam:' },
-    { emoji: emoji.rosie, text: 'welcome in!! i have some robot exploring to do. run `/waypoint` in <#CHANNEL> and we can make one together!' },
+    { emoji: emoji.rosie, text: 'welcome in!! i have some robot exploring to do. run /waypoint in <#CHANNEL> and we can make one together!' },
   ],
   returning: [{ emoji: emoji.rosie, text: 'hey, welcome back!' }, { emoji: emoji.rosie, text: 'ooo, you’re back!' }],
   loadingRobot: [{ emoji: emoji.loading, text: "one sec, i'm finding your robot..." }],

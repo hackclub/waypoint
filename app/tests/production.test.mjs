@@ -125,8 +125,10 @@ test('the channel welcome names #waypoint in its notification text and links it 
   await eventually(() => calls('chat.postMessage').length === 1);
   const { channel, text, blocks } = calls('chat.postMessage')[0].body;
   assert.equal(channel, 'D1');
-  assert.match(text, /run `\/waypoint` in #waypoint and/); assert.doesNotMatch(text, /[<>]/);
-  assert.match(blocks[0].text.text, /run `\/waypoint` in <#C1> and/);
+  assert.match(text, /run \/waypoint in #waypoint and/); assert.doesNotMatch(text, /[<>]/);
+  assert.match(blocks[0].text.text, /run \/waypoint in <#C1> and/);
+  // The last write, so none of this reaches the next test.
+  await eventually(() => app.table('Waypoint Events').size === 1);
 });
 
 test('thread replies under messages ROSie did not write are ignored without a lookup', async () => {
