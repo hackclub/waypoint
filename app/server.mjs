@@ -9,7 +9,7 @@ import { config, integrationStatus } from './config.mjs';
 import { dialogue, pickDialogue } from './lib/copy.mjs';
 import { hmac, readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { actingPage } from './lib/block-kit-html.mjs';
-import { adminPage } from './lib/html.mjs';
+import { adminPage, loadFailedPage, loadingPage } from './lib/html.mjs';
 import { messagePreview, messagesPage } from './lib/messages-html.mjs';
 import { buildMessage, cancelScheduled, deliver, deliveryError, readSendTime, rosieChannels, scheduledMessages } from './lib/rosie-messages.mjs';
 import { emoji } from './lib/emoji.mjs';
@@ -93,12 +93,33 @@ const securityHeaders = {
 
 // Participant text is escaped, but admin pages hold PII: only our own nonce'd
 // script may run, and nothing on the page may load from or send to elsewhere.
-function sendAdminPage(response, html, { imageSource = '', connect = false, status = 200 } = {}) {
+function sendAdminPage(response, html, { status = 200, ...sources } = {}) {
   const nonce = crypto.randomBytes(16).toString('base64');
-  return send(response, status, html.replaceAll('<script>', `<script nonce="${nonce}">`), {
+  return send(response, status, withNonce(html, nonce), adminHeaders(nonce, sources));
+}
+
+const withNonce = (html, nonce) => html.replaceAll('<script>', `<script nonce="${nonce}">`);
+
+// Shows the window and a skeleton at once, then finishes the same response when
+// `render` has read Airtable. The status is already sent, so a failure has to
+// be explained on the page.
+async function streamAdminPage(response, { tab, detail = false, ...sources }, render) {
+  const nonce = crypto.randomBytes(16).toString('base64');
+  response.writeHead(200, { 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', ...adminHeaders(nonce, sources) });
+  response.write(loadingPage({ tab, detail }));
+  let html;
+  try { html = await render(); } catch (error) {
+    console.error('Unable to load an admin page', error);
+    html = loadFailedPage({ tab });
+  }
+  response.end(withNonce(html, nonce));
+}
+
+function adminHeaders(nonce, { imageSource = '', connect = false } = {}) {
+  return {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';${imageSource && ` img-src ${imageSource};`}${connect ? " connect-src 'self';" : ''} form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
-  });
+  };
 }
 
 class RequestError extends Error {
@@ -1220,7 +1241,9 @@ function validAdminCsrf(admin, token) {
 const deliveries = new Map();
 const newMessageId = () => crypto.randomBytes(16).toString('base64url');
 
-async function sendMessagesPage(response, admin, { draft, errors, done, status } = {}) {
+const messagesSources = { imageSource: 'https://emoji.slack-edge.com', connect: true };
+
+async function renderMessagesPage(admin, { draft, errors, done, streamed } = {}) {
   const unavailable = (what) => (error) => { console.error(`Unable to load ${what}`, error.message); return null; };
   const [overview, listed, scheduled] = await Promise.all([
     store.listAdminOverview(),
@@ -1228,7 +1251,11 @@ async function sendMessagesPage(response, admin, { draft, errors, done, status }
     scheduledMessages().catch(unavailable('scheduled messages')),
   ]);
   const messages = messagesPage({ csrf: adminCsrf(admin.userId), messageId: newMessageId(), channels: listed?.channels, privateHidden: listed?.privateHidden, scheduled, draft, errors, done });
-  return sendAdminPage(response, adminPage({ overview, tab: 'messages', messages }), { imageSource: 'https://emoji.slack-edge.com', connect: true, status });
+  return adminPage({ overview, tab: 'messages', messages, streamed });
+}
+
+async function sendMessagesPage(response, admin, { status, ...page } = {}) {
+  return sendAdminPage(response, await renderMessagesPage(admin, page), { ...messagesSources, status });
 }
 
 const messagesDone = (kind, { channel = '', ts = '' } = {}) => `/admin?${new URLSearchParams({ tab: 'messages', done: kind, ...(channel && { channel }), ...(ts && { ts }) })}`;
@@ -1342,8 +1369,9 @@ async function handler(request, response) {
     if (request.method === 'GET' && url.pathname === '/admin') {
       const admin = adminUser(request);
       if (!admin) return send(response, 302, '', { Location: '/auth/login' });
-      if (url.searchParams.get('tab') === 'messages') return await sendMessagesPage(response, admin, { done: readMessagesDone(url.searchParams) });
-      return sendAdminPage(response, adminPage({
+      if (url.searchParams.get('tab') === 'messages') return await streamAdminPage(response, { tab: 'messages', ...messagesSources }, () => renderMessagesPage(admin, { done: readMessagesDone(url.searchParams), streamed: true }));
+      const detail = ['project', 'participant', 'session'].some((name) => url.searchParams.get(name));
+      return await streamAdminPage(response, { tab: url.searchParams.get('tab'), detail }, async () => adminPage({
         overview: await store.listAdminOverview(),
         csrf: adminCsrf(admin.userId),
         tab: url.searchParams.get('tab'),
@@ -1351,6 +1379,7 @@ async function handler(request, response) {
         selectedParticipant: url.searchParams.get('participant'),
         selectedSession: url.searchParams.get('session'),
         integrations: integrationStatus(),
+        streamed: true,
       }));
     }
     if (request.method === 'GET' && url.pathname === '/admin/messages/emoji') {

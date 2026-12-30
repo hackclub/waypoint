@@ -22,9 +22,11 @@ every form includes a short-lived CSRF token.
 ### Finding records
 
 - **Projects** lists `Submitted` and `Ready for review` robots first. Both groups are ordered by `Created At`, newest first.
-- **Participants** is ordered by `Joined At`, newest first, and can be filtered by onboarding and eligibility. Filters combine with the search box and stay set for the browser tab.
+- **Participants** is ordered by `Joined At`, newest first, and can be filtered by onboarding and eligibility. Filters combine with the search box, and both stay set for the browser tab.
 - Onboarding is grouped from the saved `Onboarding Stage`: `NEW` is New, `COMPLETE` is Complete, and every other stage is In progress. A record with no stage is New until Hack Club Auth is connected.
 - Eligibility choices are the values present in Airtable. "Not checked" means none has been saved.
+- Opening a participant, project, or scrap shows only that record, with a link back to its list.
+- **Total Hours** on the Overview adds up `Tracked Seconds` for every project except those owned by the participant with the email `logan@hackclub.com`.
 
 ## Safety boundaries
 

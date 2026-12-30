@@ -138,6 +138,21 @@ test('thread replies under messages ROSie did not write are ignored without a lo
   await reply('U0ROSIE99'); await eventually(() => app.airtablePaths.length > 0);
 });
 
+test('admin pages show a skeleton before Airtable answers, and explain a failure', async () => {
+  const Cookie = `waypoint_admin=${signedToken(appSecret, { type: 'admin_session', userId: 'recAdmin', email: 'admin@example.com' })}`;
+  // A lockout makes Airtable slow, so the first part must arrive without it.
+  app.airtableRefusals.push({ status: 429, headers: { 'retry-after': '1' } });
+  const response = await fetch(`${app.base}/admin?tab=projects`, { headers: { Cookie } });
+  const reader = response.body.getReader(); const decoder = new TextDecoder();
+  const started = decoder.decode((await reader.read()).value, { stream: true });
+  assert.match(started, /class="window loading"/); assert.doesNotMatch(started, /Olive Bot/);
+  let rest = ''; for (let part = await reader.read(); !part.done; part = await reader.read()) rest += decoder.decode(part.value, { stream: true });
+  assert.match(rest, /\.window\.loading\{display:none\}/); assert.match(rest, /Olive Bot/); assert.match(rest, /<\/html>$/);
+  app.airtableRefusals.push(...Array.from({ length: 5 }, () => ({ status: 403 })));
+  const failed = await (await fetch(`${app.base}/admin`, { headers: { Cookie } })).text();
+  assert.match(failed, /This page could not load/); assert.match(failed, /<\/html>$/);
+});
+
 test('a failing provider shows a readable page', async () => {
   const state = signedToken(appSecret, { type: 'hackatime', slackId: owner });
   app.airtableRefusals.push({ status: 422, body: { error: { type: 'INVALID_MULTIPLE_CHOICE_OPTIONS', message: 'Cannot create "olive secret"' } } });

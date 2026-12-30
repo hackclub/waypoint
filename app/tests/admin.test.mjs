@@ -33,12 +33,27 @@ test('projects list time as PCB, chassis, software and show started components a
   const robot = (fields) => ({ ...project, fields: { ...project.fields, 'PCB Seconds': 3600, 'Chassis Seconds': 0, 'Hackatime Seconds': 0, 'PCB Status': 'Not started', 'Chassis Status': 'Not started', 'Software Status': 'Not started', ...fields } });
   const open = (fields) => adminPage({ overview: { ...overview, projects: [robot(fields)] }, csrf: 'x', tab: 'projects', selectedProject: 'recProject' });
   const chosen = (page, name) => page.match(new RegExp(`<select name="${name}">.*?<option selected>([^<]+)`))[1];
-  const page = open({ 'Hackatime Seconds': 0, 'Chassis Seconds': 7200 });
+  const page = adminPage({ overview: { ...overview, projects: [robot({ 'Chassis Seconds': 7200 })] }, csrf: 'x', tab: 'projects' });
   assert.match(page, /PCB \/ chassis \/ software<\/th>/); assert.match(page, /1\.0h \/ 2\.0h \/ 0\.0h/);
   assert.equal(chosen(open(), 'pcbStatus'), 'In progress'); assert.equal(chosen(open(), 'chassisStatus'), 'Not started'); assert.equal(chosen(open(), 'softwareStatus'), 'Not started');
   assert.equal(chosen(open({ 'PCB Status': 'Complete' }), 'pcbStatus'), 'Complete');
   assert.equal(chosen(open({ 'PCB Seconds': 1799 }), 'pcbStatus'), 'Not started'); assert.equal(chosen(open({ 'PCB Seconds': 1800 }), 'pcbStatus'), 'In progress');
   assert.equal(chosen(open({ 'Hackatime Seconds': 1800 }), 'softwareStatus'), 'In progress');
+});
+
+test('opening a record leaves its list out', () => {
+  for (const [tab, selection, action] of [['participants', { selectedParticipant: 'recUser' }, 'participants/recUser/action'], ['projects', { selectedProject: 'recProject' }, 'projects/recProject/edit'], ['scraps', { selectedSession: 'recSession' }, 'sessions/recSession/edit']]) {
+    const page = adminPage({ overview, csrf: 'x', tab, ...selection });
+    assert.ok(page.includes(`action="/admin/${action}"`), tab); assert.doesNotMatch(page, /<tbody/); assert.match(page, new RegExp(`href="/admin\\?tab=${tab}">&larr; Back`));
+    assert.match(adminPage({ overview, csrf: 'x', tab }), /<tbody/);
+  }
+});
+
+test('Total Hours adds tracked time from every robot except the program lead\'s', () => {
+  const users = [user, { id: 'recLead', fields: { Name: 'Logan', Email: 'Logan@hackclub.com', 'Slack ID': 'U2' } }, { id: 'recOther', fields: { Name: 'Logan Peterson', Email: 'other@example.com', 'Slack ID': 'U3' } }];
+  const robot = (id, participant, seconds) => ({ id, fields: { Participant: [participant], 'Tracked Seconds': seconds } });
+  const projects = [robot('rec1', 'recUser', 7200), robot('rec2', 'recLead', 360000), robot('rec3', 'recOther', 5400), robot('rec4', 'recUser', undefined)];
+  assert.match(adminPage({ overview: { ...overview, users, projects }, csrf: 'x' }), /<small>Total Hours<\/small><strong>3\.5h</);
 });
 
 const rowNames = (page, id) => [...page.match(new RegExp(`<tbody id="${id}">(.*?)</tbody>`, 's'))[1].matchAll(/<tr[^>]*><td><b>([^<]+)/g)].map(([, name]) => name);
