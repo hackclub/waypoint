@@ -19,6 +19,13 @@ every form includes a short-lived CSRF token.
 | ROSie messages | Lore and announcements posted as ROSie | write and preview a message, add buttons, send it now or schedule it, cancel a scheduled message |
 | Activity log | Audit trail | views Waypoint Events, including administrator mutations |
 
+### Finding records
+
+- **Projects** lists `Submitted` and `Ready for review` robots first. Both groups are ordered by `Created At`, newest first.
+- **Participants** is ordered by `Joined At`, newest first, and can be filtered by onboarding and eligibility. Filters combine with the search box and stay set for the browser tab.
+- Onboarding is grouped from the saved `Onboarding Stage`: `NEW` is New, `COMPLETE` is Complete, and every other stage is In progress. A record with no stage is New until Hack Club Auth is connected.
+- Eligibility choices are the values present in Airtable. "Not checked" means none has been saved.
+
 ## Safety boundaries
 
 - A project must be explicitly `Submitted`, `Ready for review`, or `Needs changes` to enter the review queue. Tracked time alone is insufficient.

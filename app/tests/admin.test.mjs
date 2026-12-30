@@ -40,3 +40,30 @@ test('projects list time as PCB, chassis, software and show started components a
   assert.equal(chosen(open({ 'PCB Seconds': 1799 }), 'pcbStatus'), 'Not started'); assert.equal(chosen(open({ 'PCB Seconds': 1800 }), 'pcbStatus'), 'In progress');
   assert.equal(chosen(open({ 'Hackatime Seconds': 1800 }), 'softwareStatus'), 'In progress');
 });
+
+const rowNames = (page, id) => [...page.match(new RegExp(`<tbody id="${id}">(.*?)</tbody>`, 's'))[1].matchAll(/<tr[^>]*><td><b>([^<]+)/g)].map(([, name]) => name);
+
+test('projects list submitted robots first, then everything by newest created', () => {
+  const robot = (name, Status, created, extra = {}) => ({ id: `rec${name}`, fields: { 'Project Name': name, Status, ...(created && { 'Created At': created }) }, ...extra });
+  const projects = [
+    robot('Oldest', 'Active', '2026-12-01T00:00:00Z'), robot('SubmittedOld', 'Submitted', '2026-11-01T00:00:00Z'), robot('Newest', 'Active', '2026-12-20T00:00:00Z'),
+    robot('Changes', 'Needs changes', '2026-12-05T00:00:00Z'), robot('ReadyNew', 'Ready for review', '2026-11-02T00:00:00Z'), robot('Undated', 'Active', '', { createdTime: '2026-12-10T00:00:00Z' }),
+  ];
+  const page = adminPage({ overview: { ...overview, projects }, csrf: 'x', tab: 'projects' });
+  assert.deepEqual(rowNames(page, 'project-rows'), ['ReadyNew', 'SubmittedOld', 'Newest', 'Undated', 'Changes', 'Oldest']);
+});
+
+test('participants list by newest joined and carry onboarding and eligibility for filtering', () => {
+  const person = (Name, joined, fields) => ({ id: `rec${Name}`, fields: { Name, 'Slack ID': Name, 'Joined At': joined, ...fields } });
+  const users = [
+    person('Old', '2026-12-01T00:00:00Z', { 'Onboarding Stage': 'COMPLETE', Eligibility: 'Eligible' }),
+    person('Recent', '2026-12-20T00:00:00Z', { 'Onboarding Stage': 'NEW' }),
+    person('Middle', '2026-12-10T00:00:00Z', { 'Onboarding Stage': 'NEEDS_LAPSE', Eligibility: 'Pending eligibility check' }),
+    person('Blank', '2026-11-10T00:00:00Z', {}),
+  ];
+  const page = adminPage({ overview: { ...overview, users }, csrf: 'x', tab: 'participants' });
+  assert.deepEqual(rowNames(page, 'participant-rows'), ['Recent', 'Middle', 'Old', 'Blank']);
+  const marks = [...page.matchAll(/data-onboarding="([^"]*)" data-eligibility="([^"]*)"/g)].map(([, ...mark]) => mark);
+  assert.deepEqual(marks, [['new', 'Not checked'], ['progress', 'Pending eligibility check'], ['complete', 'Eligible'], ['new', 'Not checked']]);
+  for (const value of ['new', 'progress', 'complete', 'Eligible', 'Pending eligibility check', 'Not checked']) assert.match(page, new RegExp(`<option value="${value}">`));
+});

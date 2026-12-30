@@ -22,6 +22,25 @@ function owner(project, users) {
   return user ? first(user, 'Name', first(user, 'Email', first(user, 'Slack ID', 'Unknown participant'))) : 'Unassigned';
 }
 
+// Airtable keeps its own creation time for records saved without the date field.
+const joinedAt = (user) => first(user, 'Joined At') || first(user, 'First Seen At') || user.createdTime;
+const createdAt = (project) => first(project, 'Created At') || project.createdTime;
+const newestFirst = (records, when) => records.slice().sort((a, b) => (Date.parse(when(b)) || 0) - (Date.parse(when(a)) || 0));
+const isSubmitted = (project) => ['submitted', 'ready for review'].includes(String(first(project, 'Status')).toLowerCase());
+
+const eligibilityOf = (user) => String(first(user, 'Eligibility') || 'Not checked');
+const onboardingGroups = { new: 'New', progress: 'In progress', complete: 'Complete' };
+function onboardingGroup(user) {
+  const stage = first(user, 'Onboarding Stage') || (first(user, 'Hack Club ID') ? '' : 'NEW');
+  return stage === 'NEW' ? 'new' : stage === 'COMPLETE' ? 'complete' : 'progress';
+}
+
+// Narrows the rows of one table. Each choice is matched against the row's
+// data attribute of the same name; the search box is matched against data-search.
+function filterBar(rows, placeholder, choices = {}) {
+  return `<div class="filter" data-filter="${rows}"><input type="search" aria-label="${placeholder}" placeholder="${placeholder}">${Object.entries(choices).map(([name, { label, options }]) => `<select data-choice="${name}" aria-label="${label}"><option value="">${label}: all</option>${options.map(([value, text]) => `<option value="${escapeHtml(value)}">${escapeHtml(text)}</option>`).join('')}</select>`).join('')}<output></output></div>`;
+}
+
 function empty(title, text) { return `<div class="empty"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(text)}</span></div>`; }
 
 // Windows 95 look. The admin CSP blocks every external and data: resource, so
@@ -87,7 +106,7 @@ const adminStyles = `
   .detail{display:grid;gap:4px;margin-top:20px}.detail dl{display:grid;grid-template-columns:120px 1fr;gap:8px}.detail dt{color:var(--muted)}.detail dd{margin:0;min-width:0;overflow-wrap:anywhere}
   .empty{display:grid;gap:5px;padding:30px;text-align:center;background:#fff;box-shadow:var(--sunken)}
   .notice{background:#ffffe1;border:1px solid #000;padding:8px 10px;margin-bottom:6px;line-height:1.4}
-  .filter{margin-bottom:10px}.filter input{max-width:430px}
+  .filter{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}.filter input{flex:1 1 220px;max-width:430px}.filter select{width:auto}
   ::-webkit-scrollbar{width:16px;height:16px}::-webkit-scrollbar-track{background:var(--soft)}::-webkit-scrollbar-thumb,::-webkit-scrollbar-corner{background:var(--face)}::-webkit-scrollbar-thumb{box-shadow:var(--raised)}
   @media(max-width:980px){body{padding:6px}.window{height:auto;min-height:calc(100vh - 12px)}.shell{flex-direction:column}.sidebar{width:auto}.nav{display:flex;overflow:auto}.nav-item{white-space:nowrap}main{flex:1 0 auto;width:100%}.stats,.grid{grid-template-columns:1fr 1fr}}
   @media(max-width:600px){main{padding:12px 10px}.stats,.grid,.form{grid-template-columns:1fr}header{align-items:start;flex-direction:column}.statusbar{flex-direction:column}}
@@ -100,6 +119,24 @@ export function windowPage({ title, body, status = [], styles = '', after = '' }
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title><style>${adminStyles}${styles}</style></head><body><div class="window"><div class="titlebar"><span class="titlebar-icon" aria-hidden="true"></span><span class="titlebar-text">${escapeHtml(title)}</span><span class="controls" aria-hidden="true"><i class="minimize"></i><i class="maximize"></i><i class="close"></i></span></div><div class="shell">${body}</div><footer class="statusbar">${status.map((item) => `<span>${item}</span>`).join('')}</footer></div>${after}</body></html>`;
 }
 
+// Choices last for the browser tab, so opening a record keeps the filtered list.
+const filterScript = `document.querySelectorAll('[data-filter]').forEach(bar=>{
+  const rows=[...document.querySelectorAll(bar.dataset.filter)].filter(row=>row.dataset.search!==undefined);
+  const search=bar.querySelector('input'),choices=[...bar.querySelectorAll('select')],count=bar.querySelector('output');
+  const key=choice=>'waypoint-filter:'+bar.dataset.filter+':'+choice.dataset.choice;
+  const apply=()=>{
+    const text=search.value.trim().toLowerCase();let shown=0;
+    rows.forEach(row=>{row.hidden=!row.dataset.search.includes(text)||choices.some(choice=>choice.value&&row.dataset[choice.dataset.choice]!==choice.value);if(!row.hidden)shown+=1;});
+    count.textContent='Showing '+shown+' of '+rows.length;
+  };
+  choices.forEach(choice=>{
+    const saved=sessionStorage.getItem(key(choice));
+    if([...choice.options].some(option=>option.value===saved))choice.value=saved;
+    choice.addEventListener('change',()=>{sessionStorage.setItem(key(choice),choice.value);apply();});
+  });
+  search.addEventListener('input',apply);apply();
+});`;
+
 function layout({ active, counts, content, styles = '', script = '' }) {
   const current = Object.hasOwn(tabLabels, active) ? active : 'overview';
   return windowPage({
@@ -107,7 +144,7 @@ function layout({ active, counts, content, styles = '', script = '' }) {
     styles,
     body: `<aside class="sidebar"><nav class="nav">${Object.entries(tabLabels).map(([tab, label]) => nav(tab, current, label, counts[tab])).join('')}</nav></aside><main>${content}</main>`,
     status: ['Provider time is distinct from eligible and reviewer-approved time.', 'Final Unified YSWS submission remains in Airtable.'],
-    after: `<script>document.querySelectorAll('[data-filter]').forEach(input=>input.addEventListener('input',()=>document.querySelectorAll(input.dataset.filter).forEach(row=>row.hidden=!row.dataset.search.includes(input.value.toLowerCase()))));</script>${script}`,
+    after: `<script>${filterScript}</script>${script}`,
   });
 }
 
@@ -121,15 +158,23 @@ function overviewPage(state) {
 
 function participantsPage(state, selectedId = '') {
   const selectedUser = state.users.find((user) => user.id === selectedId); const userProjects = selectedUser ? state.projects.filter((p) => linked(p, 'Participant').includes(selectedUser.id)) : []; const userSessions = selectedUser ? state.overview.sessions.filter((s) => linked(s, 'Participant').includes(selectedUser.id)) : [];
-  const list = `<header><div><p class="eyebrow">PARTICIPANT OPERATIONS</p><h1>Participants</h1><p>Onboarding, connection state, project context, and recovery actions.</p></div></header><div class="filter"><input data-filter="#participant-rows tr" placeholder="Search participants"></div><section class="panel table"><table><thead><tr><th>Participant</th><th>Onboarding</th><th>Eligibility</th><th>Connections</th><th>Robot</th><th></th></tr></thead><tbody id="participant-rows">${state.users.map((user) => { const projects = state.projects.filter((p) => linked(p, 'Participant').includes(user.id)); const text = `${first(user, 'Name')} ${first(user, 'Email')} ${first(user, 'Slack ID')}`.toLowerCase(); return `<tr data-search="${escapeHtml(text)}"><td><b>${escapeHtml(first(user, 'Name', first(user, 'Email', first(user, 'Slack ID'))))}</b><small>${escapeHtml(first(user, 'Email', first(user, 'Slack ID')))}</small></td><td>${badge(first(user, 'Onboarding Stage', 'Not started'))}</td><td>${badge(first(user, 'Eligibility', 'Pending'))}</td><td>${first(user, 'Hackatime Token') ? 'H ' : ''}${first(user, 'Lapse Token') ? 'L' : '—'}</td><td>${escapeHtml(first(projects[0], 'Project Name', 'No robot'))}</td><td><a class="button" href="/admin?tab=participants&participant=${encodeURIComponent(user.id)}">Open</a></td></tr>`; }).join('') || '<tr><td colspan="6">No participant records yet.</td></tr>'}</tbody></table></section>`;
+  const projectsByUser = new Map();
+  for (const project of state.projects) for (const id of linked(project, 'Participant')) projectsByUser.set(id, [...(projectsByUser.get(id) || []), project]);
+  const filters = filterBar('#participant-rows tr', 'Search participants', {
+    onboarding: { label: 'Onboarding', options: Object.entries(onboardingGroups) },
+    eligibility: { label: 'Eligibility', options: [...new Set(state.users.map(eligibilityOf))].sort().map((value) => [value, value]) },
+  });
+  const list = `<header><div><p class="eyebrow">PARTICIPANT OPERATIONS</p><h1>Participants</h1><p>Onboarding, connection state, project context, and recovery actions.</p></div></header>${filters}<section class="panel table"><table><thead><tr><th>Participant</th><th>Joined</th><th>Onboarding</th><th>Eligibility</th><th>Connections</th><th>Robot</th><th></th></tr></thead><tbody id="participant-rows">${newestFirst(state.users, joinedAt).map((user) => { const projects = projectsByUser.get(user.id) || []; const text = `${first(user, 'Name')} ${first(user, 'Email')} ${first(user, 'Slack ID')}`.toLowerCase(); return `<tr data-search="${escapeHtml(text)}" data-onboarding="${onboardingGroup(user)}" data-eligibility="${escapeHtml(eligibilityOf(user))}"><td><b>${escapeHtml(first(user, 'Name', first(user, 'Email', first(user, 'Slack ID'))))}</b><small>${escapeHtml(first(user, 'Email', first(user, 'Slack ID')))}</small></td><td>${date(joinedAt(user))}</td><td>${badge(first(user, 'Onboarding Stage', 'Not started'))}</td><td>${badge(eligibilityOf(user))}</td><td>${first(user, 'Hackatime Token') ? 'H ' : ''}${first(user, 'Lapse Token') ? 'L' : '—'}</td><td>${escapeHtml(first(projects[0], 'Project Name', 'No robot'))}</td><td><a class="button" href="/admin?tab=participants&participant=${encodeURIComponent(user.id)}">Open</a></td></tr>`; }).join('') || '<tr><td colspan="7">No participant records yet.</td></tr>'}</tbody></table></section>`;
   if (!selectedUser) return list;
   const u = f(selectedUser); const active = userSessions.filter((s) => ['active', 'publishing', 'publish failed', ''].includes(String(first(s, 'Session Status')).toLowerCase()) && !first(s, 'Finished At') && !first(s, 'Cancelled At'));
-  return `${list}<section class="detail"><header><div><p class="eyebrow">PARTICIPANT DETAIL</p><h1>${escapeHtml(u.Name || u.Email || u['Slack ID'])}</h1><p>${escapeHtml(u.Email || u['Slack ID'] || '')}</p></div><a class="button" target="_blank" rel="noreferrer" href="/admin/participants/${encodeURIComponent(selectedUser.id)}/preview">Open ROSie as participant</a></header><div class="grid"><div class="panel"><h2>Program state</h2><dl><dt>Onboarding</dt><dd>${badge(u['Onboarding Stage'])}</dd><dt>Eligibility</dt><dd>${badge(u.Eligibility)}</dd><dt>Program access</dt><dd>${badge(u['Program Status'] || 'Active')}</dd><dt>Hackatime</dt><dd>${u['Hackatime Token'] ? 'Connected' : 'Needs reconnection'}</dd><dt>Lapse</dt><dd>${u['Lapse Token'] ? 'Connected' : 'Needs reconnection'}</dd></dl><form class="form" method="post" action="/admin/participants/${encodeURIComponent(selectedUser.id)}/action">${hidden(state.csrf)}<input type="hidden" name="action" value="note"><label class="wide">Internal notes<textarea name="note">${escapeHtml(u['Administrative Notes'])}</textarea></label>${button('Save notes', 'primary')}</form><div class="actions"><form method="post" action="/admin/participants/${encodeURIComponent(selectedUser.id)}/action">${hidden(state.csrf)}<input type="hidden" name="action" value="pause">${button('Pause participation', 'danger')}</form><form method="post" action="/admin/participants/${encodeURIComponent(selectedUser.id)}/action">${hidden(state.csrf)}<input type="hidden" name="action" value="restore">${button('Restore participation')}</form><form method="post" action="/admin/participants/${encodeURIComponent(selectedUser.id)}/action">${hidden(state.csrf)}<input type="hidden" name="action" value="reset_hackatime">${button('Require Hackatime reconnection')}</form><form method="post" action="/admin/participants/${encodeURIComponent(selectedUser.id)}/action">${hidden(state.csrf)}<input type="hidden" name="action" value="reset_lapse">${button('Require Lapse reconnection')}</form></div></div><aside class="panel"><h2>Robot and sessions</h2>${userProjects.map((p) => `<p><a href="/admin?tab=projects&project=${encodeURIComponent(p.id)}"><b>${escapeHtml(first(p, 'Project Name'))}</b></a><br><small>${hours(first(p, 'Tracked Seconds'))} tracked</small></p>`).join('') || '<p>No robot yet.</p>'}<h3>Open sessions</h3>${active.map((s) => `<p><b>${escapeHtml(first(s, 'Focus'))}</b> — ${escapeHtml(first(s, 'Goal'))}<br><a href="/admin?tab=scraps&session=${encodeURIComponent(s.id)}">Inspect or recover</a></p>`).join('') || '<p>No active sessions.</p>'}</aside></div></section>`;
+  return `${list}<section class="detail"><header><div><p class="eyebrow">PARTICIPANT DETAIL</p><h1>${escapeHtml(u.Name || u.Email || u['Slack ID'])}</h1><p>${escapeHtml(u.Email || u['Slack ID'] || '')}</p></div><a class="button" target="_blank" rel="noreferrer" href="/admin/participants/${encodeURIComponent(selectedUser.id)}/preview">Open ROSie as participant</a></header><div class="grid"><div class="panel"><h2>Program state</h2><dl><dt>Onboarding</dt><dd>${badge(u['Onboarding Stage'])}</dd><dt>Eligibility</dt><dd>${badge(eligibilityOf(selectedUser))}</dd><dt>Program access</dt><dd>${badge(u['Program Status'] || 'Active')}</dd><dt>Hackatime</dt><dd>${u['Hackatime Token'] ? 'Connected' : 'Needs reconnection'}</dd><dt>Lapse</dt><dd>${u['Lapse Token'] ? 'Connected' : 'Needs reconnection'}</dd></dl><form class="form" method="post" action="/admin/participants/${encodeURIComponent(selectedUser.id)}/action">${hidden(state.csrf)}<input type="hidden" name="action" value="note"><label class="wide">Internal notes<textarea name="note">${escapeHtml(u['Administrative Notes'])}</textarea></label>${button('Save notes', 'primary')}</form><div class="actions"><form method="post" action="/admin/participants/${encodeURIComponent(selectedUser.id)}/action">${hidden(state.csrf)}<input type="hidden" name="action" value="pause">${button('Pause participation', 'danger')}</form><form method="post" action="/admin/participants/${encodeURIComponent(selectedUser.id)}/action">${hidden(state.csrf)}<input type="hidden" name="action" value="restore">${button('Restore participation')}</form><form method="post" action="/admin/participants/${encodeURIComponent(selectedUser.id)}/action">${hidden(state.csrf)}<input type="hidden" name="action" value="reset_hackatime">${button('Require Hackatime reconnection')}</form><form method="post" action="/admin/participants/${encodeURIComponent(selectedUser.id)}/action">${hidden(state.csrf)}<input type="hidden" name="action" value="reset_lapse">${button('Require Lapse reconnection')}</form></div></div><aside class="panel"><h2>Robot and sessions</h2>${userProjects.map((p) => `<p><a href="/admin?tab=projects&project=${encodeURIComponent(p.id)}"><b>${escapeHtml(first(p, 'Project Name'))}</b></a><br><small>${hours(first(p, 'Tracked Seconds'))} tracked</small></p>`).join('') || '<p>No robot yet.</p>'}<h3>Open sessions</h3>${active.map((s) => `<p><b>${escapeHtml(first(s, 'Focus'))}</b> — ${escapeHtml(first(s, 'Goal'))}<br><a href="/admin?tab=scraps&session=${encodeURIComponent(s.id)}">Inspect or recover</a></p>`).join('') || '<p>No active sessions.</p>'}</aside></div></section>`;
 }
 
 function projectsPage(state, selectedId = '') {
   const project = state.projects.find((item) => item.id === selectedId); const sessions = project ? state.overview.sessions.filter((s) => linked(s, 'Project').includes(project.id)) : [];
-  const table = `<header><div><p class="eyebrow">ROBOT PROJECTS</p><h1>Projects</h1><p>Edit operational metadata, inspect scraps, refresh measured time, and archive erroneous projects.</p></div></header><div class="filter"><input data-filter="#project-rows tr" placeholder="Search robots or participants"></div><section class="panel table"><table><thead><tr><th>Robot</th><th>Participant</th><th>Status</th><th>PCB / chassis / software</th><th>Tracked / eligible / approved</th><th></th></tr></thead><tbody id="project-rows">${state.projects.map((p) => `<tr data-search="${escapeHtml(`${first(p, 'Project Name')} ${owner(p, state.usersById)}`.toLowerCase())}"><td><b>${escapeHtml(first(p, 'Project Name'))}</b><small>${safeUrl(first(p, 'Repo URL')) ? 'Repository linked' : 'No repository'}</small></td><td>${escapeHtml(owner(p, state.usersById))}</td><td>${badge(first(p, 'Status', 'Active'))}</td><td>${hours(first(p, 'PCB Seconds'))} / ${hours(first(p, 'Chassis Seconds'))} / ${hours(first(p, 'Hackatime Seconds'))}</td><td>${hours(first(p, 'Tracked Seconds'))} / ${hours(first(p, 'Eligible Seconds'))} / ${hours(first(p, 'Approved Seconds'))}</td><td><a class="button" href="/admin?tab=projects&project=${encodeURIComponent(p.id)}">Open</a></td></tr>`).join('') || '<tr><td colspan="6">No projects yet.</td></tr>'}</tbody></table></section>`;
+  const newest = newestFirst(state.projects, createdAt);
+  const ordered = [...newest.filter(isSubmitted), ...newest.filter((p) => !isSubmitted(p))];
+  const table = `<header><div><p class="eyebrow">ROBOT PROJECTS</p><h1>Projects</h1><p>Edit operational metadata, inspect scraps, refresh measured time, and archive erroneous projects.</p></div></header>${filterBar('#project-rows tr', 'Search robots or participants')}<section class="panel table"><table><thead><tr><th>Robot</th><th>Participant</th><th>Created</th><th>Status</th><th>PCB / chassis / software</th><th>Tracked / eligible / approved</th><th></th></tr></thead><tbody id="project-rows">${ordered.map((p) => `<tr data-search="${escapeHtml(`${first(p, 'Project Name')} ${owner(p, state.usersById)}`.toLowerCase())}"><td><b>${escapeHtml(first(p, 'Project Name'))}</b><small>${safeUrl(first(p, 'Repo URL')) ? 'Repository linked' : 'No repository'}</small></td><td>${escapeHtml(owner(p, state.usersById))}</td><td>${date(createdAt(p))}</td><td>${badge(first(p, 'Status', 'Active'))}</td><td>${hours(first(p, 'PCB Seconds'))} / ${hours(first(p, 'Chassis Seconds'))} / ${hours(first(p, 'Hackatime Seconds'))}</td><td>${hours(first(p, 'Tracked Seconds'))} / ${hours(first(p, 'Eligible Seconds'))} / ${hours(first(p, 'Approved Seconds'))}</td><td><a class="button" href="/admin?tab=projects&project=${encodeURIComponent(p.id)}">Open</a></td></tr>`).join('') || '<tr><td colspan="7">No projects yet.</td></tr>'}</tbody></table></section>`;
   if (!project) return table;
   // New robots are saved as Not started and only an administrator changes that.
   const component = (saved, seconds) => (!saved || saved === 'Not started') && Number(seconds || 0) >= inProgressSeconds ? 'In progress' : saved;
