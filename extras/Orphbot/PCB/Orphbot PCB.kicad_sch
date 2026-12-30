@@ -4491,6 +4491,10 @@
 		(uuid "2551d2ff-f295-4628-8684-b8b09b9130bc")
 	)
 	(no_connect
+		(at 171.45 54.61)
+		(uuid "271f78a9-d131-4ebc-9e88-de341431b190")
+	)
+	(no_connect
 		(at 33.02 161.29)
 		(uuid "2e0b30a9-d7d3-459a-9614-f8fce2ef48b9")
 	)
@@ -4557,26 +4561,6 @@
 	(no_connect
 		(at 237.49 44.45)
 		(uuid "f9077361-5578-4e1a-ad7e-e16dc961cd9c")
-	)
-	(wire
-		(pts
-			(xy 43.18 38.1) (xy 45.72 38.1)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "2469a0c5-305e-4407-a6bf-5f0fc649c0ad")
-	)
-	(wire
-		(pts
-			(xy 38.1 45.72) (xy 38.1 46.99)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "9ff19b0a-3b0d-45e0-b929-525cf1e37382")
 	)
 	(wire
 		(pts
@@ -4707,6 +4691,16 @@
 			(type default)
 		)
 		(uuid "1fd30ded-c07c-4839-bf0b-eff1fc0da4cc")
+	)
+	(wire
+		(pts
+			(xy 43.18 38.1) (xy 45.72 38.1)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "2469a0c5-305e-4407-a6bf-5f0fc649c0ad")
 	)
 	(wire
 		(pts
@@ -5327,6 +5321,16 @@
 			(type default)
 		)
 		(uuid "9e0fd32c-9106-4d04-af67-cb69a33d05e0")
+	)
+	(wire
+		(pts
+			(xy 38.1 45.72) (xy 38.1 46.99)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "9ff19b0a-3b0d-45e0-b929-525cf1e37382")
 	)
 	(wire
 		(pts
@@ -6204,6 +6208,84 @@
 			(project "Orphbot PCB"
 				(path "/131471ea-ff09-449d-948e-8bb493b6ad45"
 					(reference "#PWR025")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 38.1 46.99 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "17e95c06-6a4c-4003-abf4-2195a0f5c555")
+		(property "Reference" "#PWR030"
+			(at 38.1 53.34 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 38.1 52.07 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 38.1 46.99 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 38.1 46.99 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
+			(at 38.1 46.99 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "077c6db0-f542-4796-9d0f-61eb3fa4f1d1")
+		)
+		(instances
+			(project "Orphbot PCB"
+				(path "/131471ea-ff09-449d-948e-8bb493b6ad45"
+					(reference "#PWR030")
 					(unit 1)
 				)
 			)
@@ -9472,6 +9554,86 @@
 		)
 	)
 	(symbol
+		(lib_id "Connector:Barrel_Jack")
+		(at 22.86 40.64 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "e7a925cb-6126-45de-b80c-9794997e6ae3")
+		(property "Reference" "J1"
+			(at 22.86 31.75 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "Barrel_Jack"
+			(at 22.86 34.29 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "Connector_BarrelJack:BarrelJack_Horizontal"
+			(at 24.13 41.656 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 24.13 41.656 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "DC Barrel Jack"
+			(at 22.86 40.64 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "408ca9c6-7015-4ee7-b0fe-fa3c5463b35d")
+		)
+		(pin "2"
+			(uuid "dc177040-1005-4162-a9c0-2c0a313ed2e6")
+		)
+		(instances
+			(project "Orphbot PCB"
+				(path "/131471ea-ff09-449d-948e-8bb493b6ad45"
+					(reference "J1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
 		(lib_id "WaypointCarePackage:AOD417")
 		(at 38.1 40.64 90)
 		(unit 1)
@@ -9560,164 +9722,6 @@
 			(project "Orphbot PCB"
 				(path "/131471ea-ff09-449d-948e-8bb493b6ad45"
 					(reference "Q1")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "power:GND")
-		(at 38.1 46.99 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(fields_autoplaced yes)
-		(uuid "17e95c06-6a4c-4003-abf4-2195a0f5c555")
-		(property "Reference" "#PWR030"
-			(at 38.1 53.34 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GND"
-			(at 38.1 52.07 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 38.1 46.99 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 38.1 46.99 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
-			(at 38.1 46.99 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "077c6db0-f542-4796-9d0f-61eb3fa4f1d1")
-		)
-		(instances
-			(project "Orphbot PCB"
-				(path "/131471ea-ff09-449d-948e-8bb493b6ad45"
-					(reference "#PWR030")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Connector:Barrel_Jack")
-		(at 22.86 40.64 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(fields_autoplaced yes)
-		(uuid "e7a925cb-6126-45de-b80c-9794997e6ae3")
-		(property "Reference" "J1"
-			(at 22.86 31.75 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "Barrel_Jack"
-			(at 22.86 34.29 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" "Connector_BarrelJack:BarrelJack_Horizontal"
-			(at 24.13 41.656 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 24.13 41.656 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "DC Barrel Jack"
-			(at 22.86 40.64 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "408ca9c6-7015-4ee7-b0fe-fa3c5463b35d")
-		)
-		(pin "2"
-			(uuid "dc177040-1005-4162-a9c0-2c0a313ed2e6")
-		)
-		(instances
-			(project "Orphbot PCB"
-				(path "/131471ea-ff09-449d-948e-8bb493b6ad45"
-					(reference "J1")
 					(unit 1)
 				)
 			)
