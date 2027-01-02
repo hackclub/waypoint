@@ -9,12 +9,13 @@ import { config, integrationStatus } from './config.mjs';
 import { dialogue, pickDialogue } from './lib/copy.mjs';
 import { hmac, readSignedToken, secureEqual, signedToken, verifySlackSignature } from './lib/crypto.mjs';
 import { actingPage } from './lib/block-kit-html.mjs';
-import { adminPage, loadFailedPage, loadingPage } from './lib/html.mjs';
+import { adminPage, loadFailedPage, loadingPage, participantList } from './lib/html.mjs';
 import { messagePreview, messagesPage } from './lib/messages-html.mjs';
 import { buildMessage, cancelScheduled, deliver, deliveryError, readSendTime, rosieChannels, scheduledMessages } from './lib/rosie-messages.mjs';
 import { emoji } from './lib/emoji.mjs';
 import { actAs, actingAdmin, currentView, findActingSession, pressedAction, readInputs, showView, startActingSession } from './lib/impersonation.mjs';
 import { accountModal, appHomeBlocks, button, categoryStartModal, emojiImages, escapeMrkdwn, isWaypointChannel, lapseAttachmentModal, linkAction, loadingModal, noticeModal, onboardingModal, progressModal, projectModal, publicSessionBlocks, searchEmoji, selected, sessionStartedModal, settingsModal, slack, slackGet, submissionModal, threadCompletionBlocks, threadCompletionSavedBlocks, threadLoadingBlocks, trackingModal, updateView, value, waypointDashboard, workHistoryModal, workspaceEmoji } from './lib/slack.mjs';
+import { learnSlackNames, slackNames } from './lib/slack-names.mjs';
 import * as store from './lib/store.mjs';
 import { field } from './lib/airtable.mjs';
 import { getParticipantState } from './lib/participant-state.mjs';
@@ -295,13 +296,14 @@ function connectionUrl(kind, slackId) {
   return kind === 'auth' ? authUrl(state) : kind === 'hackatime' ? hackatimeUrl(state) : absolute(`/lapse/connect?state=${encodeURIComponent(state)}`);
 }
 
-async function sendWaypointWelcome(event) {
+async function welcomeToWaypoint(event) {
   // Slack may redeliver events. Filter before looking up a member, then lock
   // per participant so the durable marker handles delivery retries/restarts.
   if (!store.isConfigured() || !config.slack.communityChannelId || event?.channel !== config.slack.communityChannelId || !event.user) return;
   const member = await slackGet('users.info', { user: event.user });
   const person = member.user;
   if (!person || person.deleted || person.is_bot || person.is_app_user) return;
+  await inviteToChannel(config.slack.announcementsChannelId, event.user);
   await store.withParticipantLock(event.user, async () => {
     const user = await store.ensureOnboardingUser({ slackId: event.user, name: person.real_name || person.profile?.real_name || person.name || '' });
     if (field(user, 'Waypoint Welcome Sent At')) return;
@@ -1243,6 +1245,19 @@ const newMessageId = () => crypto.randomBytes(16).toString('base64url');
 
 const messagesSources = { imageSource: 'https://emoji.slack-edge.com', connect: true };
 
+// Newest people first, since they are the likeliest to be looked up.
+function learnNamesOf(users) {
+  learnSlackNames(users.slice().sort((a, b) => String(field(b, 'Joined At')).localeCompare(String(field(a, 'Joined At')))).map((user) => field(user, 'Slack ID')));
+}
+
+const participantQuery = (params) => Object.fromEntries(['q', 'onboarding', 'eligibility', 'page'].map((name) => [name, (params.get(name) || '').slice(0, 200)]));
+
+async function renderParticipantsPage(admin, query) {
+  const overview = await store.listAdminPeople({ maxAgeMs: 30_000 });
+  learnNamesOf(overview.users);
+  return adminPage({ overview, csrf: adminCsrf(admin.userId), tab: 'participants', slackNames, query, streamed: true });
+}
+
 async function renderMessagesPage(admin, { draft, errors, done, streamed } = {}) {
   const unavailable = (what) => (error) => { console.error(`Unable to load ${what}`, error.message); return null; };
   const [overview, listed, scheduled] = await Promise.all([
@@ -1312,13 +1327,19 @@ async function handleMessageCancel(request, response, admin) {
   return send(response, 302, '', { Location: messagesDone('cancelled') });
 }
 
-// Running /waypoint anywhere adds that person to the community and announcements
-// channels. Each invite stands alone and a failure never blocks the menu.
-async function joinWaypointChannels(slackId) {
-  const channels = new Set([config.slack.communityChannelId, config.slack.announcementsChannelId].filter(Boolean));
-  await Promise.all([...channels].map((channel) => slack('conversations.invite', { channel, users: slackId }).catch((error) => {
+// A failed invite is logged and never interrupts what the person was doing.
+async function inviteToChannel(channel, slackId) {
+  if (!channel) return;
+  await slack('conversations.invite', { channel, users: slackId }).catch((error) => {
     if (error.slackError !== 'already_in_channel') console.error(`Unable to add a participant to Waypoint channel ${channel}`, error.message);
-  })));
+  });
+}
+
+// Running /waypoint anywhere adds that person to the community and announcements
+// channels. Each invite stands alone.
+async function joinWaypointChannels(slackId) {
+  const channels = new Set([config.slack.communityChannelId, config.slack.announcementsChannelId]);
+  await Promise.all([...channels].map((channel) => inviteToChannel(channel, slackId)));
 }
 
 // Slack hides a private channel's name in slash commands, so ask for it.
@@ -1371,16 +1392,29 @@ async function handler(request, response) {
       if (!admin) return send(response, 302, '', { Location: '/auth/login' });
       if (url.searchParams.get('tab') === 'messages') return await streamAdminPage(response, { tab: 'messages', ...messagesSources }, () => renderMessagesPage(admin, { done: readMessagesDone(url.searchParams), streamed: true }));
       const detail = ['project', 'participant', 'session'].some((name) => url.searchParams.get(name));
-      return await streamAdminPage(response, { tab: url.searchParams.get('tab'), detail }, async () => adminPage({
-        overview: await store.listAdminOverview(),
-        csrf: adminCsrf(admin.userId),
-        tab: url.searchParams.get('tab'),
-        selectedProject: url.searchParams.get('project'),
-        selectedParticipant: url.searchParams.get('participant'),
-        selectedSession: url.searchParams.get('session'),
-        integrations: integrationStatus(),
-        streamed: true,
-      }));
+      if (url.searchParams.get('tab') === 'participants' && !detail) return await streamAdminPage(response, { tab: 'participants', connect: true }, () => renderParticipantsPage(admin, participantQuery(url.searchParams)));
+      return await streamAdminPage(response, { tab: url.searchParams.get('tab'), detail }, async () => {
+        const overview = await store.listAdminOverview();
+        learnNamesOf(overview.users);
+        return adminPage({
+          overview,
+          slackNames,
+          csrf: adminCsrf(admin.userId),
+          tab: url.searchParams.get('tab'),
+          selectedProject: url.searchParams.get('project'),
+          selectedParticipant: url.searchParams.get('participant'),
+          selectedSession: url.searchParams.get('session'),
+          integrations: integrationStatus(),
+          streamed: true,
+        });
+      });
+    }
+    if (request.method === 'GET' && url.pathname === '/admin/participants/list') {
+      if (!adminUser(request)) return send(response, 403, 'Forbidden');
+      // Typing and turning pages share one reading, so rows do not shift between pages.
+      const { users, projects } = await store.listAdminPeople({ maxAgeMs: 5 * 60_000 });
+      learnNamesOf(users);
+      return send(response, 200, participantList({ users, projects, slackNames, query: participantQuery(url.searchParams) }), { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     }
     if (request.method === 'GET' && url.pathname === '/admin/messages/emoji') {
       if (!adminUser(request)) return send(response, 403, 'Forbidden');
@@ -1578,7 +1612,7 @@ async function handler(request, response) {
       const bot = body.authorizations?.find((item) => item.is_bot)?.user_id;
       const elsewhere = bot && event?.parent_user_id && event.parent_user_id !== bot;
       if (event?.type === 'message' && ['channel', 'group'].includes(event.channel_type) && !elsewhere) background(handleThreadMessage(event).catch((error) => console.error('Waypoint completion thread message failed', error)));
-      if (event?.type === 'member_joined_channel') background(sendWaypointWelcome(event).catch((error) => console.error('Waypoint channel welcome failed', error)));
+      if (event?.type === 'member_joined_channel') background(welcomeToWaypoint(event).catch((error) => console.error('Waypoint channel welcome failed', error)));
       return;
     }
     if (request.method === 'POST' && url.pathname === '/webhooks/fillout') {

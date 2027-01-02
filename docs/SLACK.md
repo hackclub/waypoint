@@ -22,7 +22,16 @@ Event subscriptions must include `app_home_opened`, `member_joined_channel`, `me
 - Interactivity & Shortcuts request URL → `https://api.waypoint.hackclub.com/slack/interactions`
 - Event Subscriptions request URL → `https://api.waypoint.hackclub.com/slack/events`; subscribe to `app_home_opened`, `message.channels`, and `message.groups` for private testing channels.
 
-Anyone who runs `/waypoint`, in any channel, is added to `#waypoint` and `#waypoint-announcements`. This needs `channels:write.invites`, both channel ID variables, and ROSie as a member of both channels. Both must be public; private channels would need `groups:write.invites`. People already in a channel are left alone, and a refused invite is logged without interrupting the menu.
+Anyone who runs `/waypoint`, in any channel, is added to `#waypoint` and `#waypoint-announcements`. Anyone who joins `#waypoint` is also added to `#waypoint-announcements`. This needs `channels:write.invites`, both channel ID variables, and ROSie as a member of both channels. Both must be public; private channels would need `groups:write.invites`. People already in a channel are left alone, and a refused invite is logged without interrupting the menu or the welcome.
+
+People who were in `#waypoint` before that are added by a script, run once with the production Slack variables. The first command only counts; the second adds them and counts again:
+
+```sh
+node scripts/add-to-announcements.mjs
+node scripts/add-to-announcements.mjs --apply
+```
+
+It includes any bots in `#waypoint`. Do not schedule it: it would re-add people who chose to leave announcements.
 
 Set `SLACK_COMMUNITY_CHANNEL_ID` to the channel ID of the real `#waypoint` community channel and invite ROSie to it. Every build session is posted there, even if it starts from App Home or an allowed testing channel. `SLACK_ALLOWED_CHANNEL_IDS` is an optional comma-separated list of command/testing channels. When either variable is set, channel IDs are authoritative; the old name-substring fallback is only for local migration/testing. The channel in `SLACK_FALLBACK_COMMUNITY_CHANNEL` (by name or ID) always accepts `/waypoint` as well, so ROSie works in both `#waypoint` and `#waypoint-bts-bts`. Slack hides private channel names in slash commands; matching a private fallback channel by name needs `groups:read`, while configuring its ID does not.
 

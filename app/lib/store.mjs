@@ -540,7 +540,29 @@ export async function syncLapseEvidence(project, user) {
   return { synced: true, count: completed.length, urls };
 }
 
+// The participant list searches and turns pages against this copy, so each click
+// does not read whole tables again. Every other admin page reads fresh and
+// replaces it, so a change an administrator just made is never missing.
+let people = null;
+let loadingPeople = null;
+function rememberPeople(loaded) {
+  // A slow read that began earlier must not replace a newer one.
+  if (!people || loaded.at >= people.at) people = loaded;
+  return loaded;
+}
+
+export async function listAdminPeople({ maxAgeMs }) {
+  if (people && Date.now() - people.at <= maxAgeMs) return people;
+  loadingPeople ||= (async () => {
+    const at = Date.now();
+    const [users, projects] = await Promise.all(['users', 'projects'].map((name) => listRecords(table(name), { maxRecords: 10_000 })));
+    return rememberPeople({ users, projects, at });
+  })().finally(() => { loadingPeople = null; });
+  return loadingPeople;
+}
+
 export async function listAdminOverview() {
+  const at = Date.now();
   const [users, projects, sessions, fulfillments, events] = await Promise.all([
     listRecords(table('users'), { maxRecords: 10_000 }),
     listRecords(table('projects'), { maxRecords: 10_000 }),
@@ -550,6 +572,7 @@ export async function listAdminOverview() {
     // Airtable keeps the full history.
     listRecords(table('events'), { maxRecords: 500, sort: 'Occurred At' }),
   ]);
+  rememberPeople({ users, projects, at });
   return { users, projects, sessions, fulfillments, events };
 }
 

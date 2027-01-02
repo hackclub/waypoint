@@ -22,7 +22,10 @@ every form includes a short-lived CSRF token.
 ### Finding records
 
 - **Projects** lists `Submitted` and `Ready for review` robots first. Both groups are ordered by `Created At`, newest first.
-- **Participants** is ordered by `Joined At`, newest first, and can be filtered by onboarding and eligibility. Filters combine with the search box, and both stay set for the browser tab.
+- **Participants** is ordered by `Joined At`, newest first, and can be filtered by onboarding and eligibility. It shows 20 people a page. Filters combine with the search box, and the list stays as you left it for the browser tab.
+- The participant search covers name, Slack names, email, Slack and account IDs, internal notes, robot names, and repository links. Every word must match somewhere; capitals, accents, spacing, and punctuation are ignored. The Projects search also finds a robot by its owner's Slack name.
+- Slack names are looked up after the first admin page opens following a restart, about 85 people a minute, newest first. The Participants page says so while any are missing.
+- Turning pages and searching reuse one reading of Airtable for up to five minutes. Reloading reads it again if it is over 30 seconds old. To load faster, this list skips the Scraps and Fulfillment tables, so the sidebar omits those two counts.
 - Onboarding is grouped from the saved `Onboarding Stage`: `NEW` is New, `COMPLETE` is Complete, and every other stage is In progress. A record with no stage is New until Hack Club Auth is connected.
 - Eligibility choices are the values present in Airtable. "Not checked" means none has been saved.
 - Opening a participant, project, or scrap shows only that record, with a link back to its list.

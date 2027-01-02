@@ -42,10 +42,34 @@ function onboardingGroup(user) {
   return stage === 'NEW' ? 'new' : stage === 'COMPLETE' ? 'complete' : 'progress';
 }
 
-// Narrows the rows of one table. Each choice is matched against the row's
-// data attribute of the same name; the search box is matched against data-search.
-function filterBar(rows, placeholder, choices = {}) {
-  return `<div class="filter" data-filter="${rows}"><input type="search" aria-label="${placeholder}" placeholder="${placeholder}">${Object.entries(choices).map(([name, { label, options }]) => `<select data-choice="${name}" aria-label="${label}"><option value="">${label}: all</option>${options.map(([value, text]) => `<option value="${escapeHtml(value)}">${escapeHtml(text)}</option>`).join('')}</select>`).join('')}<output></output></div>`;
+// Everything an administrator might know someone by.
+function searchableAbout(user, projects, slackNames) {
+  const slackId = first(user, 'Slack ID');
+  return [
+    ...['Name', 'Email', 'Hack Club ID', 'Hackatime User ID', 'Administrative Notes'].map((name) => first(user, name)),
+    slackId, ...(slackNames.get(slackId)?.all || []),
+    ...projects.flatMap((project) => [first(project, 'Project Name'), first(project, 'Repo URL')]),
+  ].filter(Boolean).map(String);
+}
+
+const simplify = (text) => String(text).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+const squash = (text) => text.replace(/[^\p{L}\p{N}]/gu, '');
+// Every word has to appear somewhere. Accents, capitals, spacing, and
+// punctuation are ignored, so "@logan p", "loganp", and "Logan P." all agree.
+function matcher(query) {
+  const whole = simplify(query).trim();
+  const words = whole.split(/\s+/).filter(Boolean);
+  return (values) => {
+    const plain = values.map(simplify);
+    const squashed = plain.map(squash);
+    const found = (word) => plain.some((value) => value.includes(word)) || Boolean(squash(word)) && squashed.some((value) => value.includes(squash(word)));
+    return words.every(found) || found(whole);
+  };
+}
+
+// Narrows the rows of one table, matching the search box against data-search.
+function filterBar(rows, placeholder) {
+  return `<div class="filter" data-filter="${rows}"><input type="search" aria-label="${placeholder}" placeholder="${placeholder}"><output></output></div>`;
 }
 
 function empty(title, text) { return `<div class="empty"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(text)}</span></div>`; }
@@ -114,6 +138,7 @@ const adminStyles = `
   .empty{display:grid;gap:5px;padding:30px;text-align:center;background:#fff;box-shadow:var(--sunken)}
   .notice{background:#ffffe1;border:1px solid #000;padding:8px 10px;margin-bottom:6px;line-height:1.4}
   .filter{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}.filter input{flex:1 1 220px;max-width:430px}.filter select{width:auto}
+  .pager{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}.pager output{margin-right:auto}
   .bone{display:block;max-width:100%;margin:6px 0;background:#a8a8a8;animation:bone 1.2s ease-in-out infinite alternate}.table .bone{margin:0 0 6px;background:var(--soft)}
   .bones{flex:1;min-width:0}@keyframes bone{to{opacity:.45}}@media(prefers-reduced-motion:reduce){.bone{animation:none}}
   ::-webkit-scrollbar{width:16px;height:16px}::-webkit-scrollbar-track{background:var(--soft)}::-webkit-scrollbar-thumb,::-webkit-scrollbar-corner{background:var(--face)}::-webkit-scrollbar-thumb{box-shadow:var(--raised)}
@@ -138,25 +163,52 @@ function windowFrame({ title, body, status = [], loading = false }) {
   return `<div class="window${loading ? ' loading' : ''}"${loading ? ' aria-busy="true"' : ''}><div class="titlebar"><span class="titlebar-icon" aria-hidden="true"></span><span class="titlebar-text">${escapeHtml(title)}</span><span class="controls" aria-hidden="true"><i class="minimize"></i><i class="maximize"></i><i class="close"></i></span></div><div class="shell">${body}</div><footer class="statusbar">${status.map((item) => `<span>${item}</span>`).join('')}</footer></div>`;
 }
 
-// Choices and searches last for the browser tab, so going back from a record
-// returns to the same filtered list.
+// Searches last for the browser tab, so going back from a record returns to the
+// same filtered list.
 const filterScript = `document.querySelectorAll('[data-filter]').forEach(bar=>{
   const rows=[...document.querySelectorAll(bar.dataset.filter)].filter(row=>row.dataset.search!==undefined);
-  const search=bar.querySelector('input'),searchKey='waypoint-search:'+bar.dataset.filter,choices=[...bar.querySelectorAll('select')],count=bar.querySelector('output');
-  const key=choice=>'waypoint-filter:'+bar.dataset.filter+':'+choice.dataset.choice;
+  const search=bar.querySelector('input'),searchKey='waypoint-search:'+bar.dataset.filter,count=bar.querySelector('output');
   const apply=()=>{
     const text=search.value.trim().toLowerCase();let shown=0;
-    rows.forEach(row=>{row.hidden=!row.dataset.search.includes(text)||choices.some(choice=>choice.value&&row.dataset[choice.dataset.choice]!==choice.value);if(!row.hidden)shown+=1;});
+    rows.forEach(row=>{row.hidden=!row.dataset.search.includes(text);if(!row.hidden)shown+=1;});
     count.textContent='Showing '+shown+' of '+rows.length;
   };
-  choices.forEach(choice=>{
-    const saved=sessionStorage.getItem(key(choice));
-    if([...choice.options].some(option=>option.value===saved))choice.value=saved;
-    choice.addEventListener('change',()=>{sessionStorage.setItem(key(choice),choice.value);apply();});
-  });
   search.value=sessionStorage.getItem(searchKey)||'';
   search.addEventListener('input',()=>{sessionStorage.setItem(searchKey,search.value);apply();});apply();
 });`;
+
+// The server searches and pages participants. This swaps in one page of rows at
+// a time; without it, the form and the page links still work as plain requests.
+// Other pages link back to the list as it was last left in this tab.
+const participantScript = `(()=>{
+  const key='waypoint-participants',form=document.querySelector('#participant-filter'),list=document.querySelector('#participant-list');
+  if(!form){
+    const saved=sessionStorage.getItem(key);
+    if(saved)document.querySelectorAll('a[href="/admin?tab=participants"]').forEach(link=>{link.href='/admin'+saved;});
+    return;
+  }
+  sessionStorage.setItem(key,location.search);
+  let latest,timer;
+  const show=async search=>{
+    clearTimeout(timer);latest?.abort();
+    const mine=latest=new AbortController();
+    try{
+      const response=await fetch('/admin/participants/list'+search,{signal:mine.signal});
+      if(!response.ok)throw new Error();
+      const html=await response.text();
+      if(mine!==latest)return;
+      list.innerHTML=html;history.replaceState(null,'','/admin'+search);sessionStorage.setItem(key,search);
+    }catch{if(mine===latest)location.href='/admin'+search;}
+  };
+  const chosen=()=>'?'+new URLSearchParams([...new FormData(form)].filter(([,value])=>value.trim()));
+  form.addEventListener('input',event=>{clearTimeout(timer);timer=setTimeout(()=>show(chosen()),event.target.type==='search'?250:0);});
+  form.addEventListener('submit',event=>{event.preventDefault();show(chosen());});
+  list.addEventListener('click',event=>{
+    const link=event.target.closest('.pager a');
+    if(!link||event.ctrlKey||event.metaKey||event.shiftKey)return;
+    event.preventDefault();show(new URL(link.href).search);
+  });
+})();`;
 
 const statusText = ['Provider time is distinct from eligible and reviewer-approved time.', 'Final Unified YSWS submission remains in Airtable.'];
 
@@ -170,7 +222,7 @@ function frame(active, content, counts = {}) {
 }
 
 function layout({ active, counts, content, styles = '', script = '', streamed = false }) {
-  return windowPage({ ...frame(active, content, counts), styles, after: `<script>${filterScript}</script>${script}`, streamed });
+  return windowPage({ ...frame(active, content, counts), styles, after: `<script>${filterScript}${participantScript}</script>${script}`, streamed });
 }
 
 const bone = (width, height = 12) => `<span class="bone" style="width:${width};height:${height}px"></span>`;
@@ -202,17 +254,46 @@ function overviewPage(state) {
   return `<header><div><p class="eyebrow">DAILY OPERATIONS</p><h1>Overview</h1><p>Actionable program state, not marketing metrics.</p></div><a class="button primary" href="/admin?tab=review">Open review queue</a></header><section class="stats"><article class="stat"><small>Participants</small><strong>${users.length}</strong></article><article class="stat"><small>Active builders</small><strong>${activeSessions.length}</strong></article><article class="stat"><small>Total Hours</small><strong>${hours(totalSeconds(projects, state.usersById))}</strong></article><article class="stat"><small>Completed scraps</small><strong>${state.completedScraps.length}</strong></article><article class="stat"><small>Review queue</small><strong>${reviewQueue.length}</strong></article><article class="stat"><small>Fulfillment tasks</small><strong>${pendingFulfillment.length}</strong></article></section><section class="grid"><div class="panel"><div class="panel-head"><div><p class="eyebrow">ONBOARDING FUNNEL</p><h2>Where builders are stopping</h2></div><a href="/admin?tab=participants&filter=onboarding">Open participants</a></div><table><tbody>${funnel.map(([label, count]) => `<tr><td><b>${label}</b></td><td>${count}</td></tr>`).join('')}</tbody></table><h3>Needs attention</h3>${recovery.length ? recovery.map((session) => `<div class="notice"><b>${escapeHtml(first(session, 'Session Status') || 'Missing public post')}</b> — ${escapeHtml(first(session, 'Goal') || 'No saved goal')} <a href="/admin?tab=scraps&session=${encodeURIComponent(session.id)}">Inspect</a></div>`).join('') : '<p class="eyebrow">No session publication issues currently recorded.</p>'}</div><aside class="panel"><p class="eyebrow">REVIEW</p><h2>Ready for a human</h2>${reviewQueue.slice(0, 5).map((project) => `<p><b>${escapeHtml(first(project, 'Project Name'))}</b><br><small>${escapeHtml(owner(project, state.usersById))} · ${hours(first(project, 'Tracked Seconds'))} tracked</small></p>`).join('') || '<p class="eyebrow">No submitted projects awaiting review.</p>'}</aside></section>`;
 }
 
+export const participantsPerPage = 20;
+
+function projectsByParticipant(projects) {
+  const byUser = new Map();
+  for (const project of projects) for (const id of linked(project, 'Participant')) byUser.set(id, [...(byUser.get(id) || []), project]);
+  return byUser;
+}
+
+const isParticipant = (user) => !String(first(user, 'Slack ID')).startsWith('admin:');
+
+// One page of the participant list: the rows, and the links to other pages.
+export function participantList({ users, projects, slackNames = new Map(), query = {} }) {
+  const people = users.filter(isParticipant);
+  const projectsByUser = projectsByParticipant(projects);
+  const projectsOf = (user) => projectsByUser.get(user.id) || [];
+  const matches = matcher(query.q || '');
+  const found = newestFirst(people, joinedAt).filter((user) => (!query.onboarding || onboardingGroup(user) === query.onboarding) && (!query.eligibility || eligibilityOf(user) === query.eligibility) && matches(searchableAbout(user, projectsOf(user), slackNames)));
+  const pages = Math.max(1, Math.ceil(found.length / participantsPerPage));
+  const page = Math.min(pages, Math.max(1, Math.floor(Number(query.page)) || 1));
+  const start = (page - 1) * participantsPerPage;
+  const shown = found.slice(start, start + participantsPerPage);
+  const kept = Object.entries({ q: query.q, onboarding: query.onboarding, eligibility: query.eligibility }).filter(([, value]) => value);
+  const pageLink = (label, to) => to === page || to < 1 || to > pages ? '' : `<a class="button" href="/admin?${escapeHtml(new URLSearchParams([['tab', 'participants'], ...kept, ['page', to]]))}">${label}</a>`;
+  const waiting = people.filter((user) => first(user, 'Slack ID') && !slackNames.has(first(user, 'Slack ID'))).length;
+  const row = (user) => {
+    const email = first(user, 'Email', first(user, 'Slack ID'));
+    const slackName = slackNames.get(first(user, 'Slack ID'))?.label;
+    return `<tr><td><b>${escapeHtml(first(user, 'Name', email))}</b><small>${escapeHtml(email)}</small>${slackName ? `<small>@${escapeHtml(slackName)}</small>` : ''}</td><td>${date(joinedAt(user))}</td><td>${badge(first(user, 'Onboarding Stage', 'Not started'))}</td><td>${badge(eligibilityOf(user))}</td><td>${first(user, 'Hackatime Token') ? 'H ' : ''}${first(user, 'Lapse Token') ? 'L' : '—'}</td><td>${escapeHtml(first(projectsOf(user)[0], 'Project Name', 'No robot'))}</td><td><a class="button" href="/admin?tab=participants&participant=${encodeURIComponent(user.id)}">Open</a></td></tr>`;
+  };
+  return `${waiting ? `<p class="notice">Still loading Slack names for ${waiting} ${waiting === 1 ? 'person' : 'people'}. Until that finishes, searching by Slack name may miss someone.</p>` : ''}<section class="panel table"><table><thead><tr><th>Participant</th><th>Joined</th><th>Onboarding</th><th>Eligibility</th><th>Connections</th><th>Robot</th><th></th></tr></thead><tbody id="participant-rows">${shown.map(row).join('') || `<tr><td colspan="7">${people.length ? 'No one matches this search.' : 'No participant records yet.'}</td></tr>`}</tbody></table></section><nav class="pager" aria-label="Participant pages"><output>${found.length ? `Showing ${start + 1}–${start + shown.length} of ${found.length}` : 'Showing 0'}</output>${page > 2 ? pageLink('&laquo; First', 1) : ''}${pageLink('&lsaquo; Previous', page - 1)}<span>Page ${page} of ${pages}</span>${pageLink('Next &rsaquo;', page + 1)}${page < pages - 1 ? pageLink('Last &raquo;', pages) : ''}</nav>`;
+}
+
 function participantsPage(state, selectedId = '') {
   const selectedUser = state.users.find((user) => user.id === selectedId);
   if (selectedUser) return participantDetail(state, selectedUser);
-  const projectsByUser = new Map();
-  for (const project of state.projects) for (const id of linked(project, 'Participant')) projectsByUser.set(id, [...(projectsByUser.get(id) || []), project]);
-  const filters = filterBar('#participant-rows tr', 'Search participants', {
-    onboarding: { label: 'Onboarding', options: Object.entries(onboardingGroups) },
-    eligibility: { label: 'Eligibility', options: [...new Set(state.users.map(eligibilityOf))].sort().map((value) => [value, value]) },
-  });
-  const list = `<header><div><p class="eyebrow">PARTICIPANT OPERATIONS</p><h1>Participants</h1><p>Onboarding, connection state, project context, and recovery actions.</p></div></header>${filters}<section class="panel table"><table><thead><tr><th>Participant</th><th>Joined</th><th>Onboarding</th><th>Eligibility</th><th>Connections</th><th>Robot</th><th></th></tr></thead><tbody id="participant-rows">${newestFirst(state.users, joinedAt).map((user) => { const projects = projectsByUser.get(user.id) || []; const text = `${first(user, 'Name')} ${first(user, 'Email')} ${first(user, 'Slack ID')}`.toLowerCase(); return `<tr data-search="${escapeHtml(text)}" data-onboarding="${onboardingGroup(user)}" data-eligibility="${escapeHtml(eligibilityOf(user))}"><td><b>${escapeHtml(first(user, 'Name', first(user, 'Email', first(user, 'Slack ID'))))}</b><small>${escapeHtml(first(user, 'Email', first(user, 'Slack ID')))}</small></td><td>${date(joinedAt(user))}</td><td>${badge(first(user, 'Onboarding Stage', 'Not started'))}</td><td>${badge(eligibilityOf(user))}</td><td>${first(user, 'Hackatime Token') ? 'H ' : ''}${first(user, 'Lapse Token') ? 'L' : '—'}</td><td>${escapeHtml(first(projects[0], 'Project Name', 'No robot'))}</td><td><a class="button" href="/admin?tab=participants&participant=${encodeURIComponent(user.id)}">Open</a></td></tr>`; }).join('') || '<tr><td colspan="7">No participant records yet.</td></tr>'}</tbody></table></section>`;
-  return list;
+  const { query, users, projects, slackNames } = state;
+  const choice = (name, label, options) => `<select name="${name}" aria-label="${label}"><option value="">${label}: all</option>${options.map(([value, text]) => `<option value="${escapeHtml(value)}"${selected(query[name], value)}>${escapeHtml(text)}</option>`).join('')}</select>`;
+  const placeholder = 'Search name, Slack name, email, ID, robot, or repo';
+  const eligibility = [...new Set(users.map(eligibilityOf))].sort().map((value) => [value, value]);
+  return `<header><div><p class="eyebrow">PARTICIPANT OPERATIONS</p><h1>Participants</h1><p>Onboarding, connection state, project context, and recovery actions.</p></div></header><form class="filter" id="participant-filter" method="get" action="/admin" autocomplete="off"><input type="hidden" name="tab" value="participants"><input type="search" name="q" value="${escapeHtml(query.q)}" aria-label="${placeholder}" placeholder="${placeholder}">${choice('onboarding', 'Onboarding', Object.entries(onboardingGroups))}${choice('eligibility', 'Eligibility', eligibility)}</form><div id="participant-list">${participantList({ users, projects, slackNames, query })}</div>`;
 }
 
 function participantDetail(state, selectedUser) {
@@ -224,9 +305,13 @@ function participantDetail(state, selectedUser) {
 function projectsPage(state, selectedId = '') {
   const project = state.projects.find((item) => item.id === selectedId);
   if (project) return projectDetail(state, project);
+  const searchText = (p) => {
+    const user = state.usersById.get(linked(p, 'Participant')[0]);
+    return [first(p, 'Project Name'), owner(p, state.usersById), ...(user ? searchableAbout(user, [], state.slackNames) : [])].join(' ').toLowerCase();
+  };
   const newest = newestFirst(state.projects, createdAt);
   const ordered = [...newest.filter(isSubmitted), ...newest.filter((p) => !isSubmitted(p))];
-  const table = `<header><div><p class="eyebrow">ROBOT PROJECTS</p><h1>Projects</h1><p>Edit operational metadata, inspect scraps, refresh measured time, and archive erroneous projects.</p></div></header>${filterBar('#project-rows tr', 'Search robots or participants')}<section class="panel table"><table><thead><tr><th>Robot</th><th>Participant</th><th>Created</th><th>Status</th><th>PCB / chassis / software</th><th>Tracked / eligible / approved</th><th></th></tr></thead><tbody id="project-rows">${ordered.map((p) => `<tr data-search="${escapeHtml(`${first(p, 'Project Name')} ${owner(p, state.usersById)}`.toLowerCase())}"><td><b>${escapeHtml(first(p, 'Project Name'))}</b><small>${safeUrl(first(p, 'Repo URL')) ? 'Repository linked' : 'No repository'}</small></td><td>${escapeHtml(owner(p, state.usersById))}</td><td>${date(createdAt(p))}</td><td>${badge(first(p, 'Status', 'Active'))}</td><td>${hours(first(p, 'PCB Seconds'))} / ${hours(first(p, 'Chassis Seconds'))} / ${hours(first(p, 'Hackatime Seconds'))}</td><td>${hours(first(p, 'Tracked Seconds'))} / ${hours(first(p, 'Eligible Seconds'))} / ${hours(first(p, 'Approved Seconds'))}</td><td><a class="button" href="/admin?tab=projects&project=${encodeURIComponent(p.id)}">Open</a></td></tr>`).join('') || '<tr><td colspan="7">No projects yet.</td></tr>'}</tbody></table></section>`;
+  const table = `<header><div><p class="eyebrow">ROBOT PROJECTS</p><h1>Projects</h1><p>Edit operational metadata, inspect scraps, refresh measured time, and archive erroneous projects.</p></div></header>${filterBar('#project-rows tr', 'Search robots or participants')}<section class="panel table"><table><thead><tr><th>Robot</th><th>Participant</th><th>Created</th><th>Status</th><th>PCB / chassis / software</th><th>Tracked / eligible / approved</th><th></th></tr></thead><tbody id="project-rows">${ordered.map((p) => `<tr data-search="${escapeHtml(searchText(p))}"><td><b>${escapeHtml(first(p, 'Project Name'))}</b><small>${safeUrl(first(p, 'Repo URL')) ? 'Repository linked' : 'No repository'}</small></td><td>${escapeHtml(owner(p, state.usersById))}</td><td>${date(createdAt(p))}</td><td>${badge(first(p, 'Status', 'Active'))}</td><td>${hours(first(p, 'PCB Seconds'))} / ${hours(first(p, 'Chassis Seconds'))} / ${hours(first(p, 'Hackatime Seconds'))}</td><td>${hours(first(p, 'Tracked Seconds'))} / ${hours(first(p, 'Eligible Seconds'))} / ${hours(first(p, 'Approved Seconds'))}</td><td><a class="button" href="/admin?tab=projects&project=${encodeURIComponent(p.id)}">Open</a></td></tr>`).join('') || '<tr><td colspan="7">No projects yet.</td></tr>'}</tbody></table></section>`;
   return table;
 }
 
@@ -258,6 +343,9 @@ function fulfillmentPage(state) { const byProject = new Map(state.projects.map((
 function activityPage(state) { return `<header><div><p class="eyebrow">AUDIT HISTORY</p><h1>Activity log</h1><p>System, participant, and administrator operations recorded by Waypoint.</p></div></header><section class="panel table"><table><thead><tr><th>When</th><th>Action</th><th>Slack ID</th><th>Project</th><th>Details</th></tr></thead><tbody>${state.overview.events.slice().sort((a,b)=>Date.parse(first(b,'Occurred At'))-Date.parse(first(a,'Occurred At'))).map((event)=>`<tr><td>${date(first(event,'Occurred At'))}</td><td>${escapeHtml(first(event,'Type'))}</td><td>${escapeHtml(first(event,'Slack ID'))}</td><td>${escapeHtml(first(state.projects.find((p)=>p.id===linked(event,'Project')[0]),'Project Name','—'))}</td><td>${escapeHtml(first(event,'Metadata')).slice(0,280)}</td></tr>`).join('') || '<tr><td colspan="5">No activity recorded yet.</td></tr>'}</tbody></table></section>`; }
 function settingsPage(state) { return `<header><div><p class="eyebrow">DIAGNOSTICS</p><h1>Settings</h1><p>Environment-managed integrations without exposing credentials.</p></div></header><section class="cards">${Object.entries(state.integrations).map(([name, ready])=>`<article class="card"><h2>${escapeHtml(name)}</h2><p>${ready ? 'Configured. Health is checked during use.' : 'Not fully configured. Check Orchard environment variables.'}</p>${badge(ready ? 'Configured' : 'Needs attention')}</article>`).join('')}<article class="card"><h2>Official submission boundary</h2><p>Internal review happens here; the final Unified YSWS action remains in the exact linked Airtable record.</p></article></section>`; }
 
-export function adminPage({ overview, csrf, tab = 'overview', integrations = {}, selectedProject = '', selectedParticipant = '', selectedSession = '', messages = null, streamed = false }) {
-  const users = overview.users.filter((user) => !String(first(user, 'Slack ID')).startsWith('admin:')); const projects = overview.projects; const usersById = new Map(users.map((user) => [user.id, user])); const completedScraps = overview.sessions.filter((s) => String(first(s, 'Session Status')).toLowerCase() === 'completed'); const activeSessions = overview.sessions.filter((s) => ['active','publishing','publish failed'].includes(String(first(s, 'Session Status')).toLowerCase()) || (!first(s,'Session Status') && !first(s,'Finished At') && !first(s,'Cancelled At'))); const recovery = activeSessions.filter((s) => !first(s,'Slack Channel ID') || !first(s,'Slack Message TS')); const reviewQueue = projects.filter((p) => ['submitted','ready for review','needs changes'].includes(String(first(p,'Status')).toLowerCase())); const pendingFulfillment = overview.fulfillments.filter((row) => !['Delivered','Complete'].includes(String(first(row,'Shipping State')))); const state={overview,csrf,integrations,users,projects,usersById,completedScraps,activeSessions,recovery,reviewQueue,pendingFulfillment}; const content = messages ? messages.content : tab === 'participants' ? participantsPage(state, selectedParticipant) : tab === 'projects' ? projectsPage(state, selectedProject) : tab === 'scraps' ? scrapsPage(state, selectedSession) : tab === 'audits' ? auditsPage(state) : tab === 'review' ? reviewPage(state) : tab === 'fulfillment' ? fulfillmentPage(state) : tab === 'activity' ? activityPage(state) : tab === 'settings' ? settingsPage(state) : overviewPage(state); return layout({active:tab,counts:{participants:users.length,projects:projects.length,scraps:completedScraps.length,review:reviewQueue.length,fulfillment:pendingFulfillment.length},content,styles:messages?.styles,script:messages?.script,streamed});
+// `overview` may hold only users and projects, which is all the participant list
+// needs. Counts that depend on the other tables are then left out.
+export function adminPage({ overview: loaded, csrf, tab = 'overview', integrations = {}, selectedProject = '', selectedParticipant = '', selectedSession = '', messages = null, slackNames = new Map(), query = {}, streamed = false }) {
+  const overview = { sessions: [], fulfillments: [], events: [], ...loaded };
+  const users = overview.users.filter(isParticipant); const projects = overview.projects; const usersById = new Map(users.map((user) => [user.id, user])); const completedScraps = overview.sessions.filter((s) => String(first(s, 'Session Status')).toLowerCase() === 'completed'); const activeSessions = overview.sessions.filter((s) => ['active','publishing','publish failed'].includes(String(first(s, 'Session Status')).toLowerCase()) || (!first(s,'Session Status') && !first(s,'Finished At') && !first(s,'Cancelled At'))); const recovery = activeSessions.filter((s) => !first(s,'Slack Channel ID') || !first(s,'Slack Message TS')); const reviewQueue = projects.filter((p) => ['submitted','ready for review','needs changes'].includes(String(first(p,'Status')).toLowerCase())); const pendingFulfillment = overview.fulfillments.filter((row) => !['Delivered','Complete'].includes(String(first(row,'Shipping State')))); const state={overview,slackNames,query,csrf,integrations,users,projects,usersById,completedScraps,activeSessions,recovery,reviewQueue,pendingFulfillment}; const content = messages ? messages.content : tab === 'participants' ? participantsPage(state, selectedParticipant) : tab === 'projects' ? projectsPage(state, selectedProject) : tab === 'scraps' ? scrapsPage(state, selectedSession) : tab === 'audits' ? auditsPage(state) : tab === 'review' ? reviewPage(state) : tab === 'fulfillment' ? fulfillmentPage(state) : tab === 'activity' ? activityPage(state) : tab === 'settings' ? settingsPage(state) : overviewPage(state); return layout({active:tab,counts:{participants:users.length,projects:projects.length,scraps:loaded.sessions&&completedScraps.length,review:reviewQueue.length,fulfillment:loaded.fulfillments&&pendingFulfillment.length},content,styles:messages?.styles,script:messages?.script,streamed});
 }

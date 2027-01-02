@@ -126,6 +126,36 @@ test('/waypoint adds whoever runs it to both Waypoint channels', async () => {
   assert.deepEqual(invites('UELSEWHERE'), ['C1', 'CNEWS']);
 });
 
+test('joining #waypoint also adds the person, but not a bot, to announcements', async () => {
+  const join = (user, channel = 'C1') => app.slackPost('/slack/events', JSON.stringify({ type: 'event_callback', event: { type: 'member_joined_channel', channel, user } }));
+  app.slackReplies['users.info'] = ({ user }) => ({ user: { id: user, real_name: 'Joiner', is_bot: user === 'UBOT' } });
+  app.slackReplies['conversations.open'] = { channel: { id: 'D1' } };
+  // A refused invite must not cost them the welcome.
+  app.slackReplies['conversations.invite'] = { ok: false, error: 'not_in_channel' };
+  await join('UBOT'); await join('UOTHER', 'CNEWS'); await join('UNEWCOMER');
+  const saved = () => [...app.table('Waypoint Users').values()].some((row) => row.fields['Slack ID'] === 'UNEWCOMER' && row.fields['Waypoint Welcome Sent At']);
+  for (let tries = 0; tries < 50 && !saved(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(saved());
+  const invited = (user) => calls('conversations.invite').filter((call) => call.body.users === user).map((call) => call.body.channel);
+  assert.deepEqual([invited('UNEWCOMER'), invited('UBOT'), invited('UOTHER')], [['CNEWS'], [], []]);
+});
+
+test('the participant list finds people by Slack name without reading other tables', async () => {
+  app.seed('Waypoint Users', 'recHandle', { Name: 'Quiet Person', 'Slack ID': 'UHANDLE', 'Joined At': '2030-01-01T00:00:00Z' });
+  app.slackReplies['users.info'] = ({ user }) => user === 'UHANDLE' ? { user: { name: 'qp', profile: { display_name: 'midnight-otter' } } } : { ok: false, error: 'user_not_found' };
+  assert.equal((await fetch(`${app.base}/admin/participants/list?q=otter`, { redirect: 'manual' })).status, 403);
+  const Cookie = `waypoint_admin=${signedToken(appSecret, { type: 'admin_session', userId: 'recAdmin', email: 'admin@example.com' })}`;
+  const open = async (path) => (await fetch(`${app.base}${path}`, { headers: { Cookie } })).text();
+  // Any other admin page reads fresh, which the list then reuses.
+  await open('/admin?tab=projects');
+  const before = app.airtablePaths.length;
+  assert.match(await open('/admin?tab=participants'), /id="participant-filter"/);
+  assert.ok(app.airtablePaths.slice(before).every((path) => /Users|Projects/.test(path)));
+  let list = '';
+  for (let tries = 0; tries < 40 && !/Quiet Person/.test(list); tries += 1) { list = await open('/admin/participants/list?q=midnight+otter'); await new Promise((resolve) => setTimeout(resolve, 50)); }
+  assert.match(list, /Quiet Person/); assert.match(list, /@midnight-otter/);
+});
+
 test('a menu button gives a newcomer a record to continue setup with', async () => {
   await app.interact({ type: 'block_actions', user: { id: 'UFIRST', name: 'first' }, trigger_id: 'newcomer', channel: { id: 'CBTS' }, actions: [{ type: 'button', action_id: 'wp_open_home' }] });
   const opened = () => calls('views.open').filter((call) => call.body.trigger_id === 'newcomer').length;
